@@ -90,6 +90,8 @@ Requires Ubuntu/Debian x86_64 host with `clang`, `lld`, `llvm`, `cmake`, `ninja`
 
 This clones [`kirklandsig/h700-ports`](https://github.com/kirklandsig/h700-ports) at pinned commit `17fbc35adef038b93b2e5f7c02e809c15cf0af4d`, initializes the `zstd` submodule, applies [`patches/h700-ports.patch`](patches/h700-ports.patch), overlays the files in [`overlay/`](overlay/), builds the AArch64 sysroot and `mkw` binary, and writes `dist/mkw.zip`.
 
+> **BaseOS note:** Release builds are compiled against Ubuntu 22.04 (`glibc 2.35`, Clang 15) and checked with `readelf` (`GLIBC <= 2.35`) plus a `qemu-aarch64` startup smoke test so they stay compatible with BaseOS (and forward-compatible with dArkOS `glibc 2.41`). However, I don't have a BaseOS device to personally test it—if you try it there, feel free to share feedback or a `log.txt`. (Binaries still target `-mcpu=cortex-a55` for RK3566 handhelds like the MiniLoong Pocket 1; H700 / RG SP devices aren't officially supported.)
+
 ---
 
 ## Troubleshooting
@@ -109,6 +111,7 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — matching `h
 Big thanks to:
 - **Producdevity** — [`gekko-recomp`](https://github.com/Producdevity/gekko-recomp) & [`Starlet`](https://github.com/Producdevity/starlet)
 - **kirklandsig** — [`h700-ports`](https://github.com/kirklandsig/h700-ports) (base engine & frontend)
+- **luketucich** — [`mkw-portmaster`](https://github.com/luketucich/mkw-portmaster) (persistent Render Quality / `half_resolution` setting and BaseOS `glibc 2.35` / Clang 15 build + ARM64 smoke-test setup)
 - **patchzyy** — [`WiiCompiled`](https://github.com/patchzyy/Wiicompiled) (`RMCE01` layout & offline IOS reference)
 - **Dolphin Emulator Project** — default `Data/Sys/Wii/shared2/wc24` bootstrap tree (`GPL-2.0-or-later`)
 - **Meta / Facebook** — [`zstd`](https://github.com/facebook/zstd) (`BSD-3-Clause`)
