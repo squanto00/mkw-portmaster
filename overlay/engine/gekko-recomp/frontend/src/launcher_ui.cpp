@@ -55,12 +55,13 @@ constexpr int kCtrlCount = 20;
 constexpr int kSetDrawRate = 0;
 constexpr int kSetEfbHeight = 1;
 constexpr int kSetQueue = 2;
-constexpr int kSetIosTrace = 3;
-constexpr int kSetShowLauncher = 4;
-constexpr int kSetSave = 5;
-constexpr int kSetReset = 6;
-constexpr int kSetCancel = 7;
-constexpr int kSetCount = 8;
+constexpr int kSetShowFps = 3;
+constexpr int kSetIosTrace = 4;
+constexpr int kSetShowLauncher = 5;
+constexpr int kSetSave = 6;
+constexpr int kSetReset = 7;
+constexpr int kSetCancel = 8;
+constexpr int kSetCount = 9;
 
 const char* kCtrlNames[kCtrlButtons] = {
     "A (GAS)",   "B (BRAKE)", "X",        "Y",
@@ -452,6 +453,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 if (row == kSetDrawRate) set_draft.draw_rate = (set_draft.draw_rate == 30) ? 0 : 30;
                 else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
                 else if (row == kSetQueue) set_draft.queued_tasks = (set_draft.queued_tasks + step + 5) % 5;
+                else if (row == kSetShowFps) set_draft.show_fps = !set_draft.show_fps;
                 else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
                 else if (row == kSetShowLauncher) set_draft.show_launcher = !set_draft.show_launcher;
             };
@@ -689,6 +691,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "FRAME RATE CAP",
                     "INTERNAL EFB HEIGHT",
                     "GL TASK QUEUE",
+                    "SHOW FPS (SEL+DN)",
                     "IOS TRACE LOG",
                     "LAUNCHER ON BOOT",
                     "SAVE & BACK",
@@ -699,6 +702,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 vals[kSetDrawRate] = (set_draft.draw_rate == 30) ? "30 FPS CAP" : "AUTO (60 FPS)";
                 vals[kSetEfbHeight] = std::to_string(set_draft.efb_height);
                 vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
+                vals[kSetShowFps] = set_draft.show_fps ? "ON" : "OFF";
                 vals[kSetIosTrace] = set_draft.ios_trace ? "ON (DEBUG)" : "OFF";
                 vals[kSetShowLauncher] = set_draft.show_launcher ? "ON" : "OFF (HOLD L1)";
                 vals[kSetSave] = "LAUNCHER.CFG";

@@ -10,6 +10,7 @@ struct LauncherConfig {
     int draw_rate = 0;           // 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS
     int efb_height = 480;        // 480 or 456
     int queued_tasks = 0;        // 0 = auto/default, 1..4
+    bool show_fps = false;       // Show in-game FPS counter (toggle: Select+D-Down / F3)
     bool ios_trace = false;      // GCRT_IOS_TRACE=1
     std::string target = "mkw";  // Reserved for "mkw" vs future "retro_rewind"
     std::string path = "launcher.cfg";

@@ -89,6 +89,13 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
             if (end != val.c_str()) {
                 out.queued_tasks = static_cast<int>(std::clamp(v, 0L, 4L));
             }
+        } else if (key == "show_fps") {
+            bool b = false;
+            if (parse_bool(val, b)) out.show_fps = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid show_fps '" + val + "'";
+            }
         } else if (key == "ios_trace") {
             bool b = false;
             if (parse_bool(val, b)) out.ios_trace = b;
@@ -125,6 +132,8 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "efb_height = %d\n"
                  "# 0 = auto/default, 1..4\n"
                  "queued_tasks = %d\n"
+                 "# On-screen FPS overlay (in-game toggle: Select+D-Down or F3)\n"
+                 "show_fps = %s\n"
                  "# Log every Wii IOS call (slower; debugging only)\n"
                  "ios_trace = %s\n"
                  "# Reserved for future Retro Rewind support\n"
@@ -133,6 +142,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  (cfg.draw_rate == 30) ? 30 : 0,
                  (cfg.efb_height <= 456) ? 456 : 480,
                  std::clamp(cfg.queued_tasks, 0, 4),
+                 cfg.show_fps ? "on" : "off",
                  cfg.ios_trace ? "on" : "off",
                  cfg.target.empty() ? "mkw" : cfg.target.c_str());
     const bool ok = std::fflush(f) == 0 && std::fclose(f) == 0;

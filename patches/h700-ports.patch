@@ -32,10 +32,10 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..a30d22f 100644
+index 29d7e49..8724c52 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
-@@ -6,6 +6,10 @@
+@@ -6,6 +6,11 @@
  #include "gcrt/input.hpp"
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
@@ -43,10 +43,98 @@ index 29d7e49..a30d22f 100644
 +#include "launcher_cfg.hpp"
 +#include "launcher_ui.hpp"
 +#include "remap_ui.hpp"
++#include "ui_draw.hpp"
  
  #include <SDL.h>
  #include <GLES3/gl31.h>
-@@ -405,31 +409,11 @@ struct Pads {
+@@ -80,6 +85,44 @@ std::uint64_t process_cpu_ns() {
+ // CPU time spent in the GX backend, on whichever thread runs it.
+ std::atomic<std::uint64_t> gx_cpu_ns{0};
+ 
++// On-screen FPS overlay state (shared between guest retrace thread and GL thread).
++std::atomic<bool> show_fps{false};
++std::atomic<int> fps_x10{0};
++std::atomic<int> drawn_x10{0};
++
++void draw_fps_overlay(SDL_Window* window, ui::Canvas& canvas) {
++    if (!show_fps.load(std::memory_order_relaxed)) return;
++    int w = 0, h = 0;
++    SDL_GL_GetDrawableSize(window, &w, &h);
++    if (w <= 0 || h <= 0) return;
++    if (!canvas.ensure([](const char* msg) { log("%s", msg); })) return;
++
++    const int fx = fps_x10.load(std::memory_order_relaxed);
++    const int dx = drawn_x10.load(std::memory_order_relaxed);
++    char label[32];
++    if (dx + 15 < fx) {
++        std::snprintf(label, sizeof label, "%d.%d/%d FPS", dx / 10, dx % 10, (fx + 5) / 10);
++    } else {
++        std::snprintf(label, sizeof label, "%d.%d FPS", fx / 10, fx % 10);
++    }
++    const int scale = std::max(1, std::min(w / 320, h / 240));
++    const float pad = float(scale) * 3.0f;
++    const float bx = float(scale) * 4.0f;
++    const float by = float(scale) * 4.0f;
++    const float bw = float(std::strlen(label)) * 6.0f * float(scale) + pad * 2.0f;
++    const float bh = 7.0f * float(scale) + pad * 2.0f;
++    const int rate = (dx + 15 < fx) ? dx : fx;
++    const ui::Color tc = rate >= 480 ? ui::Color{0.38f, 0.96f, 0.52f, 1.0f}
++                       : rate >= 250 ? ui::Color{0.98f, 0.82f, 0.30f, 1.0f}
++                                     : ui::Color{1.0f, 0.42f, 0.38f, 1.0f};
++    std::vector<ui::Vertex> verts;
++    verts.reserve(1024);
++    ui::push_quad(verts, bx, by, bw, bh, {0.04f, 0.06f, 0.10f, 0.78f});
++    ui::push_border(verts, bx, by, bw, bh, float(scale) * 0.6f, {0.32f, 0.50f, 0.74f, 0.85f});
++    ui::push_text(verts, bx + pad, by + pad, scale, label, tc);
++    canvas.flush(w, h, verts, false);
++}
++
+ // The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
+ // 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
+ // guest has not within 500 ms; either saves the memory cards first.
+@@ -262,6 +305,10 @@ public:
+             const bool fatal_error = r_.failed();
+             if (rejected_[e.what()]++ && !strict && !fatal_error) return;
+             log("draw failed: %s\n", e.what());
++            log("  bp0 %06x bp43 %06x ind %06x %06x %06x %06x ind_cmd %06x %06x %06x %06x\n",
++                state.bp(0), state.bp(0x43),
++                state.bp(0x10), state.bp(0x11), state.bp(0x12), state.bp(0x13),
++                state.bp(0x25), state.bp(0x26), state.bp(0x27), state.bp(0xf5));
+             log("  xf channels %u: %08x %08x %08x %08x, texgens %u, normal mode %u, matrix %u\n", state.xf(0x1009),
+                 state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
+                 unsigned(d.layout.normal.mode), state.matrix_index(0));
+@@ -280,6 +327,14 @@ public:
+             if (strict || fatal_error) throw;
+         }
+     }
++    static std::size_t ram_remaining(std::uint32_t address) {
++        const std::uint32_t physical = address & 0x3FFFFFFFu;
++        if (wii() && physical >= kMem2Physical) {
++            const std::uint32_t off = physical - kMem2Physical;
++            return off < kMem2Size ? kMem2Size - off : 0;
++        }
++        return physical < kRamSize ? kRamSize - physical : 0;
++    }
+     void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
+         if (!efb_dump.empty() && ++copies % 120 == 0) {
+             char name[64];
+@@ -287,12 +342,12 @@ public:
+             write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
+             log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
+         }
+-        r_.copy_display(plan, phys(xfb), kRamSize - (xfb & 0x01FFFFFF));
++        r_.copy_display(plan, phys(xfb), ram_remaining(xfb));
+     }
+     void texture_copy(const sg::TextureCopy& plan, std::uint32_t address) override {
+         static const bool sync = std::getenv("GCRT_COPY_SYNC") != nullptr;
+-        if (sync) r_.copy_texture(plan, phys(address), kRamSize - (address & 0x01FFFFFF));
+-        else r_.copy_texture_resident(plan, phys(address), kRamSize - (address & 0x01FFFFFF), address);
++        if (sync) r_.copy_texture(plan, phys(address), ram_remaining(address));
++        else r_.copy_texture_resident(plan, phys(address), ram_remaining(address), address);
+     }
+     std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
+     int snapshot_efb() override { return r_.snapshot_efb(); }
+@@ -405,31 +460,11 @@ struct Pads {
      std::uint64_t start = now_ns();
  
      Controls controls = Controls::standard;
@@ -81,7 +169,7 @@ index 29d7e49..a30d22f 100644
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +446,25 @@ struct Pads {
+@@ -462,15 +497,45 @@ struct Pads {
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -90,6 +178,25 @@ index 29d7e49..a30d22f 100644
 +        if (!captured) {
 +            bool saved = false;
 +            if (remap.update(raw0, now_ns(), cfg, saved)) captured = true;
++        }
++        bool suppress_fps_down = false;
++        if (!captured) {
++            using starlet::host::bit;
++            using starlet::host::Input;
++            const bool sel = raw0.connected && (raw0.buttons & bit(Input::back)) != 0;
++            const bool down = raw0.connected && (raw0.buttons & bit(Input::dpad_down)) != 0;
++            const bool combo = sel && down;
++            const bool f3 = SDL_GetKeyboardState(nullptr)[SDL_SCANCODE_F3] != 0;
++            static bool prev_combo = false;
++            static bool prev_f3 = false;
++            if ((combo && !prev_combo) || (f3 && !prev_f3)) {
++                const bool on = !show_fps.load(std::memory_order_relaxed);
++                show_fps.store(on, std::memory_order_relaxed);
++                log("FPS overlay: %s\n", on ? "on" : "off");
++                if (combo) suppress_fps_down = true;
++            }
++            prev_combo = combo;
++            prev_f3 = f3;
 +        }
 +        const starlet::host::GameCubeMapping layout = cfg.mapping;
          // PortMaster and the H700 launchers export the handheld's stick count.
@@ -101,6 +208,7 @@ index 29d7e49..a30d22f 100644
 -            starlet::host::Gamepad state = controllers->state(unsigned(port));
 -            if (state.connected && (!state.left_stick_bound || (port == 0 && no_stick))) dpad_as_stick(state);
 +            starlet::host::Gamepad state = port == 0 ? raw0 : controllers->state(unsigned(port));
++            if (port == 0 && suppress_fps_down) state.buttons &= ~starlet::host::bit(starlet::host::Input::dpad_down);
 +            if (state.connected) {
 +                bool use_dpad_stick = !state.left_stick_bound || (port == 0 && no_stick);
 +                if (port == 0 && cfg.dpad_as_stick == DpadStickMode::on) use_dpad_stick = true;
@@ -110,7 +218,7 @@ index 29d7e49..a30d22f 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -706,6 +700,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -706,6 +771,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -121,7 +229,7 @@ index 29d7e49..a30d22f 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +713,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +784,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -131,7 +239,7 @@ index 29d7e49..a30d22f 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +733,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +804,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -139,7 +247,7 @@ index 29d7e49..a30d22f 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +744,33 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +815,34 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -163,9 +271,10 @@ index 29d7e49..a30d22f 100644
 +        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
 +        std::string lwarn;
 +        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
-+            log("Launcher: loaded %s (show=%s, draw_rate=%d, efb=%d, queue=%d, ios_trace=%s)\n",
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, efb=%d, queue=%d, fps=%s, ios_trace=%s)\n",
 +                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
 +                launcher_cfg.draw_rate, launcher_cfg.efb_height, launcher_cfg.queued_tasks,
++                launcher_cfg.show_fps ? "on" : "off",
 +                launcher_cfg.ios_trace ? "on" : "off");
 +            if (!lwarn.empty()) log("Launcher warning: %s\n", lwarn.c_str());
 +        }
@@ -173,7 +282,7 @@ index 29d7e49..a30d22f 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +791,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +863,42 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -208,11 +317,15 @@ index 29d7e49..a30d22f 100644
 +        draw_rate = static_cast<unsigned>(std::max(0, launcher_cfg.draw_rate));
 +    if (!env_set("GCRT_IOS_TRACE") && launcher_cfg.ios_trace)
 +        setenv("GCRT_IOS_TRACE", "1", 1);
++    if (const char* v = std::getenv("MKW_SHOW_FPS"); v && *v)
++        show_fps.store(std::atoi(v) != 0, std::memory_order_relaxed);
++    else
++        show_fps.store(launcher_cfg.show_fps, std::memory_order_relaxed);
 +
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,8 +841,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,8 +917,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -223,7 +336,7 @@ index 29d7e49..a30d22f 100644
      limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
-@@ -797,11 +858,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +934,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -238,10 +351,12 @@ index 29d7e49..a30d22f 100644
 +            SDL_GL_GetDrawableSize(display.window, &rw, &rh);
 +            pads.remap.draw(rw, rh);
 +        }
++        static ui::Canvas fps_canvas;
++        draw_fps_overlay(display.window, fps_canvas);
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +889,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +967,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -254,6 +369,25 @@ index 29d7e49..a30d22f 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
+@@ -939,6 +1083,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+             paced_field = field;
+         }
+         std::uint64_t now = now_ns();
++        static std::uint64_t hud_wall = now, hud_copies = 0, hud_drawn = 0;
++        if (now - hud_wall >= 500000000ull) {
++            const auto& s = gx_stats();
++            const double dt = (now - hud_wall) / 1e9;
++            if (dt > 0.0) {
++                fps_x10.store(static_cast<int>(std::lround((s.display_copies - hud_copies) * 10.0 / dt)), std::memory_order_relaxed);
++                drawn_x10.store(static_cast<int>(std::lround((s.drawn_frames - hud_drawn) * 10.0 / dt)), std::memory_order_relaxed);
++            }
++            hud_wall = now;
++            hud_copies = s.display_copies;
++            hud_drawn = s.drawn_frames;
++        }
+         if (now - stats.wall >= 5000000000ull) {
+             if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
+                            60.0 / std::max(1u, slowest), late, paced);
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
 index 8b1d225..f1c60b8 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
@@ -289,10 +423,33 @@ index 8b1d225..f1c60b8 100644
          }
          set_cpu_fifo_write(wptr | wrap);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..1cf84b0 100644
+index 94daa7b..18ac95b 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-@@ -261,6 +261,9 @@ struct Backend final : GxBackend {
+@@ -186,7 +186,21 @@ struct Sink final : sg::CommandSink {
+             ++stats.texture_copies;
+             // The SDK selects the Z24 pixel format just for depth copies.
+             bool depth = (state.bp(0x43) & 7) == 3;
+-            sg::TextureCopy plan = sg::plan_texture_copy(state, {source, size, stride, (0x52u << 24) | command, depth}, clear);
++            sg::TextureCopy plan;
++            try {
++                plan = sg::plan_texture_copy(state, {source, size, stride, (0x52u << 24) | command, depth}, clear);
++            } catch (const std::exception& e) {
++                static const bool strict = std::getenv("GCRT_GX_STRICT") != nullptr;
++                static std::map<std::string, unsigned> skipped;
++                char key[160];
++                std::snprintf(key, sizeof key, "src=%06x size=%06x stride=%03x cmd=%06x dst=%08x bp0=%06x bp43=%06x depth=%d clear=%d",
++                              state.bp(0x49), state.bp(0x4A), state.bp(0x4D) & 0x3FF, command, destination,
++                              state.bp(0), state.bp(0x43), depth ? 1 : 0, clear ? 1 : 0);
++                if (!skipped[key]++ || strict)
++                    log("gx: skipped texture copy (%s): %s\n", e.what(), key);
++                if (strict) throw;
++                return;
++            }
+             static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
+             static std::map<std::uint64_t, unsigned> seen;
+             if (log_copies) copy_targets[destination] = plan.format;
+@@ -261,6 +275,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
