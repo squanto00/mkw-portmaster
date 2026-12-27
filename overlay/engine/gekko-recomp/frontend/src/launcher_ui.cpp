@@ -63,12 +63,13 @@ constexpr int kSetEfbHeight = 2;
 constexpr int kSetQueue = 3;
 constexpr int kSetShowFps = 4;
 constexpr int kSetCopySync = 5;
-constexpr int kSetIosTrace = 6;
-constexpr int kSetShowLauncher = 7;
-constexpr int kSetSave = 8;
-constexpr int kSetReset = 9;
-constexpr int kSetCancel = 10;
-constexpr int kSetCount = 11;
+constexpr int kSetCopyDiag = 6;
+constexpr int kSetIosTrace = 7;
+constexpr int kSetShowLauncher = 8;
+constexpr int kSetSave = 9;
+constexpr int kSetReset = 10;
+constexpr int kSetCancel = 11;
+constexpr int kSetCount = 12;
 
 constexpr int kOskRows = 6; // 5 character rows + 1 action row
 constexpr int kOskCols = 9;
@@ -614,7 +615,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     const int idx = (scale_index_of(set_draft.render_scale) + step + 4) % 4;
                     set_draft.render_scale = kRenderScales[idx];
                     if (set_draft.render_scale >= 150)
-                        set_status("1.5X/2X MAY LOWER FPS ON RK3566", now, 2200000000ull);
+                        set_status("1.5X/2X EXPERIMENTAL; USE GPU FAST", now, 2400000000ull);
                 } else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
                 else if (row == kSetQueue) set_draft.queued_tasks = (set_draft.queued_tasks + step + 5) % 5;
                 else if (row == kSetShowFps) set_draft.show_fps = !set_draft.show_fps;
@@ -622,6 +623,10 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     set_draft.copy_sync = !set_draft.copy_sync;
                     if (set_draft.copy_sync)
                         set_status("CPU SYNC: SLOWER, FORCES EFB=528", now, 2400000000ull);
+                } else if (row == kSetCopyDiag) {
+                    set_draft.copy_diag = !set_draft.copy_diag;
+                    if (set_draft.copy_diag)
+                        set_status("DUMPS COPY PPMS TO SAVES/DIAG", now, 2400000000ull);
                 } else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
                 else if (row == kSetShowLauncher) set_draft.show_launcher = !set_draft.show_launcher;
             };
@@ -985,6 +990,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "GL TASK QUEUE",
                     "SHOW FPS (SEL+DN)",
                     "COPY MODE",
+                    "COPY DIAG DUMP",
                     "IOS TRACE LOG",
                     "LAUNCHER ON BOOT",
                     "SAVE & BACK",
@@ -999,6 +1005,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
                 vals[kSetShowFps] = set_draft.show_fps ? "ON" : "OFF";
                 vals[kSetCopySync] = set_draft.copy_sync ? "CPU SYNC (DIAG)" : "GPU FAST";
+                vals[kSetCopyDiag] = set_draft.copy_diag ? "ON (SAVES/DIAG)" : "OFF";
                 vals[kSetIosTrace] = set_draft.ios_trace ? "ON (DEBUG)" : "OFF";
                 vals[kSetShowLauncher] = set_draft.show_launcher ? "ON" : "OFF (HOLD L1)";
                 vals[kSetSave] = "LAUNCHER.CFG";

@@ -33,14 +33,15 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..4954381 100644
+index 29d7e49..12d3210 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
-@@ -6,6 +6,11 @@
+@@ -6,6 +6,12 @@
  #include "gcrt/input.hpp"
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
 +#include "controls_cfg.hpp"
++#include "copy_diag.hpp"
 +#include "launcher_cfg.hpp"
 +#include "launcher_ui.hpp"
 +#include "remap_ui.hpp"
@@ -48,7 +49,15 @@ index 29d7e49..4954381 100644
  
  #include <SDL.h>
  #include <GLES3/gl31.h>
-@@ -80,6 +85,44 @@ std::uint64_t process_cpu_ns() {
+@@ -43,6 +49,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <pthread.h>
++#include <set>
+ #include <string>
+ #include <sys/resource.h>
+ #include <sys/stat.h>
+@@ -80,6 +87,44 @@ std::uint64_t process_cpu_ns() {
  // CPU time spent in the GX backend, on whichever thread runs it.
  std::atomic<std::uint64_t> gx_cpu_ns{0};
  
@@ -93,7 +102,20 @@ index 29d7e49..4954381 100644
  // The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
  // 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
  // guest has not within 500 ms; either saves the memory cards first.
-@@ -262,6 +305,10 @@ public:
+@@ -251,6 +296,12 @@ public:
+     explicit StarletRenderer(sg::GlesRenderer& r, int efb_height) : r_(r), efb_height_(efb_height) {}
+     // Development: GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
+     std::string efb_dump;
++    // Development: GCRT_COPY_DIAG=1 writes EFB and decoded copy PPMs + stats into saves/diag.
++    std::string copy_diag_dir;
++    std::map<std::string, int> diag_attempts_;
++    std::set<std::string> diag_saved_;
++    unsigned diag_index_ = 0;
++    bool diag_dir_ready_ = false;
+     unsigned copies = 0;
+     void draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
+         try {
+@@ -262,6 +313,10 @@ public:
              const bool fatal_error = r_.failed();
              if (rejected_[e.what()]++ && !strict && !fatal_error) return;
              log("draw failed: %s\n", e.what());
@@ -104,7 +126,7 @@ index 29d7e49..4954381 100644
              log("  xf channels %u: %08x %08x %08x %08x, texgens %u, normal mode %u, matrix %u\n", state.xf(0x1009),
                  state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
                  unsigned(d.layout.normal.mode), state.matrix_index(0));
-@@ -280,6 +327,14 @@ public:
+@@ -280,6 +335,14 @@ public:
              if (strict || fatal_error) throw;
          }
      }
@@ -119,7 +141,7 @@ index 29d7e49..4954381 100644
      void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
          if (!efb_dump.empty() && ++copies % 120 == 0) {
              char name[64];
-@@ -287,12 +342,15 @@ public:
+@@ -287,12 +350,77 @@ public:
              write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
              log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
          }
@@ -134,12 +156,74 @@ index 29d7e49..4954381 100644
 +            const char* v = std::getenv("GCRT_COPY_SYNC");
 +            return v && *v && std::strcmp(v, "0") != 0;
 +        }();
++        bool capture_diag = false;
++        std::string diag_sig;
++        std::vector<std::uint8_t> diag_full_efb;
++        std::vector<std::uint8_t> diag_efb_crop;
++        diag::RgbaStats diag_efb_stats;
++        if (!copy_diag_dir.empty() && !plan.strip && !plan.split && diag_saved_.size() < 20 &&
++            (plan.format == 2 || plan.format == 5 || (plan.format == 6 && plan.width >= 128 && plan.height >= 128))) {
++            char sig[160];
++            std::snprintf(sig, sizeof sig, "fmt=%u_d=%d_half=%d_rgba6=%d_lum=%d_%d,%d_%dx%d",
++                          plan.format, int(plan.depth), int(plan.half_scale), int(plan.rgba6), int(plan.luminance),
++                          plan.x, plan.y, plan.width, plan.height);
++            diag_sig = sig;
++            if (diag_saved_.find(diag_sig) == diag_saved_.end()) {
++                const int attempt = ++diag_attempts_[diag_sig];
++                diag_full_efb = r_.readback();
++                diag_efb_crop = diag::crop_bottomup_to_topdown(diag_full_efb, 640, efb_height_,
++                                                               plan.x, plan.y, plan.width, plan.height);
++                diag_efb_stats = diag::compute_rgba_stats(diag_efb_crop);
++                if (diag_efb_stats.nonblack_rgb > 0 || diag_efb_stats.alpha_zero < diag_efb_stats.pixels || attempt >= 4) {
++                    capture_diag = true;
++                }
++            }
++        }
 +        if (sync) r_.copy_texture(plan, phys(address), ram_remaining(address));
 +        else r_.copy_texture_resident(plan, phys(address), ram_remaining(address), address);
++
++        if (capture_diag) {
++            if (!diag_dir_ready_) {
++                mkdir(copy_diag_dir.c_str(), 0755);
++                diag_dir_ready_ = true;
++            }
++            const std::size_t required = sg::texture_copy_bytes(plan);
++            const std::size_t cap = ram_remaining(address);
++            if (!sync && required <= cap) r_.before_dma_read(phys(address), required);
++            const unsigned idx = ++diag_index_;
++            char prefix[256];
++            std::snprintf(prefix, sizeof prefix, "%s/copy_%02u", copy_diag_dir.c_str(), idx);
++            diag::write_topdown_ppm(std::string(prefix) + "_efb_rgb.ppm", diag_efb_crop, plan.width, plan.height, false);
++            diag::write_topdown_ppm(std::string(prefix) + "_efb_a.ppm", diag_efb_crop, plan.width, plan.height, true);
++            write_ppm(std::string(prefix) + "_full_efb.ppm", diag_full_efb, 640, efb_height_);
++
++            std::vector<std::uint8_t> out_rgba;
++            std::string out_summary = "decode_failed";
++            if (required <= cap && diag::decode_copy_tiles(plan.format, phys(address), required,
++                                                           plan.destination_width(), plan.destination_height(),
++                                                           plan.stride, out_rgba)) {
++                diag::write_topdown_ppm(std::string(prefix) + "_out_rgb.ppm", out_rgba,
++                                        plan.destination_width(), plan.destination_height(), false);
++                diag::write_topdown_ppm(std::string(prefix) + "_out_a.ppm", out_rgba,
++                                        plan.destination_width(), plan.destination_height(), true);
++                out_summary = diag::format_stats(diag::compute_rgba_stats(out_rgba));
++            }
++            const std::string line = "copy_diag #" + std::to_string(idx) + " [" + (sync ? "cpu_sync" : "gpu_resident_mat") +
++                                     "] " + diag_sig + " dst=" + std::to_string(address) +
++                                     " stride=" + std::to_string(plan.stride) +
++                                     " | efb: " + diag::format_stats(diag_efb_stats) +
++                                     " | out: " + out_summary + "\n";
++            if (FILE* sf = std::fopen((copy_diag_dir + "/summary.txt").c_str(), "ab")) {
++                std::fwrite(line.data(), 1, line.size(), sf);
++                std::fclose(sf);
++            }
++            log("%s", line.c_str());
++            diag_saved_.insert(diag_sig);
++        }
      }
      std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
      int snapshot_efb() override { return r_.snapshot_efb(); }
-@@ -405,31 +463,11 @@ struct Pads {
+@@ -405,31 +533,11 @@ struct Pads {
      std::uint64_t start = now_ns();
  
      Controls controls = Controls::standard;
@@ -174,7 +258,7 @@ index 29d7e49..4954381 100644
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +500,45 @@ struct Pads {
+@@ -462,15 +570,50 @@ struct Pads {
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -182,7 +266,12 @@ index 29d7e49..4954381 100644
 +        const starlet::host::Gamepad raw0 = controllers->state(0);
 +        if (!captured) {
 +            bool saved = false;
-+            if (remap.update(raw0, now_ns(), cfg, saved)) captured = true;
++            bool exit_to_launcher = false;
++            if (remap.update(raw0, now_ns(), cfg, saved, exit_to_launcher)) captured = true;
++            if (exit_to_launcher) {
++                log("Launcher: exiting game with code 42 to relaunch menu\n");
++                starlet::host::exit_now(42);
++            }
 +        }
 +        bool suppress_fps_down = false;
 +        if (!captured) {
@@ -223,7 +312,7 @@ index 29d7e49..4954381 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -706,6 +774,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -706,6 +849,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -234,7 +323,7 @@ index 29d7e49..4954381 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +787,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +862,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -244,7 +333,7 @@ index 29d7e49..4954381 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +807,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +882,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -252,7 +341,7 @@ index 29d7e49..4954381 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +818,36 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +893,37 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -276,12 +365,13 @@ index 29d7e49..4954381 100644
 +        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
 +        std::string lwarn;
 +        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
-+            log("Launcher: loaded %s (show=%s, draw_rate=%d, scale=%d%%, efb=%d, queue=%d, fps=%s, copy_sync=%s, ios_trace=%s)\n",
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, scale=%d%%, efb=%d, queue=%d, fps=%s, copy_sync=%s, copy_diag=%s, ios_trace=%s)\n",
 +                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
 +                launcher_cfg.draw_rate, launcher_cfg.render_scale,
 +                launcher_cfg.efb_height, launcher_cfg.queued_tasks,
 +                launcher_cfg.show_fps ? "on" : "off",
 +                launcher_cfg.copy_sync ? "on" : "off",
++                launcher_cfg.copy_diag ? "on" : "off",
 +                launcher_cfg.ios_trace ? "on" : "off");
 +            if (!lwarn.empty()) log("Launcher warning: %s\n", lwarn.c_str());
 +        }
@@ -289,7 +379,7 @@ index 29d7e49..4954381 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +868,53 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +944,55 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -325,6 +415,8 @@ index 29d7e49..4954381 100644
 +        draw_rate = static_cast<unsigned>(std::max(0, launcher_cfg.draw_rate));
 +    if (!env_set("GCRT_COPY_SYNC") && launcher_cfg.copy_sync)
 +        setenv("GCRT_COPY_SYNC", "1", 1);
++    if (!env_set("GCRT_COPY_DIAG") && launcher_cfg.copy_diag)
++        setenv("GCRT_COPY_DIAG", "1", 1);
 +    const bool copy_sync_active = [] {
 +        const char* v = std::getenv("GCRT_COPY_SYNC");
 +        return v && *v && std::strcmp(v, "0") != 0;
@@ -343,7 +435,7 @@ index 29d7e49..4954381 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +933,23 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +1011,23 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -369,7 +461,7 @@ index 29d7e49..4954381 100644
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -797,11 +964,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1042,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -389,20 +481,24 @@ index 29d7e49..4954381 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +997,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1075,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
 -    static StarletRenderer adapter(renderer, game.efb_height);
 +    static StarletRenderer adapter(renderer, efb_height);
      if (const char* d = std::getenv("GCRT_EFB_DUMP")) adapter.efb_dump = d;
++    if (const char* cd = std::getenv("GCRT_COPY_DIAG"); cd && *cd && std::strcmp(cd, "0") != 0) {
++        adapter.copy_diag_dir = saves + "/diag";
++        log("GX: copy_diag enabled -> %s\n", adapter.copy_diag_dir.c_str());
++    }
      StarletOptions gx;
 -    gx.efb_height = game.efb_height;
 +    gx.efb_height = efb_height;
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1113,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1195,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -1095,7 +1191,7 @@ index 5013df0..8339ee0 100644
                  }
              }
 diff --git a/engine/starlet/src/gx/gles/renderer.cpp b/engine/starlet/src/gx/gles/renderer.cpp
-index d39f240..9c69dae 100644
+index d39f240..c731fa9 100644
 --- a/engine/starlet/src/gx/gles/renderer.cpp
 +++ b/engine/starlet/src/gx/gles/renderer.cpp
 @@ -291,17 +291,30 @@ struct GlesRenderer::Impl {
@@ -1388,6 +1484,14 @@ index d39f240..9c69dae 100644
                  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
                  glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
                  read_efb_pixels(0, 0, efb_width, efb_strip_height, live_strip_depth.data());
+@@ -3908,6 +3943,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
+ }
+ std::vector<std::uint8_t> GlesRenderer::readback() {
+     auto& g = *impl_; g.require_ready();
++    if (g.direct) g.direct->flush();
+     std::vector<std::uint8_t> pixels(std::size_t(g.efb_width) * g.efb_height * 4);
+     g.execute([&g, &pixels] {
+         try {
 diff --git a/engine/starlet/src/gx/indirect.cpp b/engine/starlet/src/gx/indirect.cpp
 index c61dc75..5ebebca 100644
 --- a/engine/starlet/src/gx/indirect.cpp

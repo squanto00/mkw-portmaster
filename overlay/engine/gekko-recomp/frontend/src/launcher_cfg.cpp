@@ -120,6 +120,13 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
                 if (!warning.empty()) warning += "; ";
                 warning += "invalid copy_sync '" + val + "'";
             }
+        } else if (key == "copy_diag") {
+            bool b = false;
+            if (parse_bool(val, b)) out.copy_diag = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid copy_diag '" + val + "'";
+            }
         } else if (key == "ios_trace") {
             bool b = false;
             if (parse_bool(val, b)) out.ios_trace = b;
@@ -165,6 +172,8 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "show_fps = %s\n"
                  "# Diagnostic CPU sync texture copies (slower; forces EFB=528 to debug glitches)\n"
                  "copy_sync = %s\n"
+                 "# Diagnostic EFB/texture-copy PPM dumps into saves/diag/ (debugging only)\n"
+                 "copy_diag = %s\n"
                  "# Log every Wii IOS call (slower; debugging only)\n"
                  "ios_trace = %s\n"
                  "# Reserved for future Retro Rewind support\n"
@@ -176,6 +185,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  std::clamp(cfg.queued_tasks, 0, 4),
                  cfg.show_fps ? "on" : "off",
                  cfg.copy_sync ? "on" : "off",
+                 cfg.copy_diag ? "on" : "off",
                  cfg.ios_trace ? "on" : "off",
                  cfg.target.empty() ? "mkw" : cfg.target.c_str());
     const bool ok = std::fflush(f) == 0 && std::fclose(f) == 0;

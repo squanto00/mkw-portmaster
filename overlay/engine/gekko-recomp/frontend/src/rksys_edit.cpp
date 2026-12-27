@@ -117,11 +117,14 @@ std::uint32_t rksys_crc32(const std::uint8_t* data, std::size_t len) {
 
 std::string find_rksys_path(const std::string& saves_dir) {
     if (saves_dir.empty()) return {};
+    // Starlet maps /title/00010004/<tid>/data/ to <saves>/nand/data/ (see ios/fs.cpp).
+    const std::string starlet_path = saves_dir + "/nand/data/rksys.dat";
+    if (file_exists(starlet_path)) return starlet_path;
     const std::string usa = saves_dir + "/nand/title/00010004/524d4345/data/rksys.dat";
     if (file_exists(usa)) return usa;
     const std::string pal = saves_dir + "/nand/title/00010004/524d4350/data/rksys.dat";
     if (file_exists(pal)) return pal;
-    return usa;
+    return starlet_path;
 }
 
 RksysStatus load_rksys(const std::string& path, RksysFile& out, std::string& error) {

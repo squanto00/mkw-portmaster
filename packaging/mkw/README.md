@@ -44,24 +44,27 @@ Saves live in `ports/mkw/saves/nand/`. Translated code and shader caches live in
 | D-pad | Wheelie (Up) / Trick |
 | **A** (east) | Accelerate |
 | **B** (south) | Brake / Reverse |
-| **R2** | Hop / Drift |
-| **L1** or **L2** | Use / Hold Item |
-| **R1** (GC Z) | Look Back |
-| **X** / **Y** | Alternate / Menu buttons |
+| **Y** (west) | GC `X` |
+| **X** (north) | GC `Y` |
+| **L1** | Use / Hold Item (GC `L`) |
+| **R1** | Hop / Drift (GC `R`) |
+| **R2** | Look Back (GC `Z`) |
 | **Start** | Pause |
+| **Select + L1 + R1** (hold 0.8 s) | Open in-game Remapper / **Exit to Launcher** |
 | **Select + Start** (or **Menu + Start**) | Quit cleanly and save |
 
 ### Built-in Handheld Launcher
 On launch, a fullscreen menu opens before the game boots:
 - **Play Mario Kart Wii** (`RMCE01`) — start the game immediately.
 - **Retro Rewind** — placeholder (`COMING SOON`; not implemented yet).
-- **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` (`R1=Drift`, `Y=Trick`) presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
-- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
-- **Input Test** — live readout of every button, trigger, and stick axis (hold **B** or **Start** for 0.6 s to return).
+- **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
+- **Licenses** — rename occupied `saves/nand/data/rksys.dat` license slots (CRC-32 validated, `.bak` backup, atomic write).
+- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/`), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
+- **Input Test** — live readout of every button, trigger, and stick axis (hold mapped **Back** or **Start** for 0.6 s to return).
 
-### Remapping Controls
+### Remapping Controls & Exiting to Launcher
 - **From Launcher:** Open **Controls & Remap** before starting the game.
-- **On-device (in-game):** Hold **Select + L1 + R1** for ~0.8 seconds to open the built-in remap overlay (or pass `--remap` to `mkw` to open it on launch). Use **D-pad Up/Down** to pick a row, **A (east)** to bind a button (3 s timeout cancels), **Y (west)** to clear a row to `NONE`, **Start** to save immediately to `controls.cfg`, or **B (south)** to cancel.
+- **On-device (in-game):** Hold **Select + L1 + R1** for ~0.8 seconds to open the built-in remap overlay (or pass `--remap` to `mkw` to open it on launch). Use **D-pad Up/Down** to pick a row, confirm to bind a button (3 s timeout cancels), clear to set `NONE`, save to write `controls.cfg`, back to cancel, or select **Exit to Launcher** to cleanly save and relaunch into the Launcher menu.
 - **Text file:** Edit `ports/mkw/controls.cfg` directly (supports multiple comma-separated bindings per button, `none`, `dpad_as_stick = auto|on|off`, `stick_deadzone`, `trigger_threshold`, and `l_analog`/`r_analog`).
 - `Select + Start` (or `Menu + Start`) quits cleanly.
 
@@ -74,14 +77,20 @@ On launch, a fullscreen menu opens before the game boots:
    - `export MKW_DRAW_RATE=30` — cap rendered frames to 30 fps while keeping full-rate simulation.
    - `export MKW_EFB_HEIGHT=456` — switch EFB height from 480 to 456.
    - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
+   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PPMs and stats into `ports/mkw/saves/diag/`.
    - `export GCRT_IOS_TRACE=1` — log every Wii IOS call (essential for debugging boot hangs!).
    - `export GCBE_IO_LOG=1` — log hardware register accesses.
 3. Deleting `ports/mkw/cache/` forces a clean retranslation and shader rebuild.
 
 ---
 
+## Unsupported Hardware & AI Disclaimer
+
+- **Anbernic RG SP (H700):** Unsupported here; tested via [`luketucich/mkw-portmaster`](https://github.com/luketucich/mkw-portmaster).
+- **AI usage:** AI coding assistants were used to help develop, debug, refactor, and document parts of this port.
+
+---
+
 ## Credits & License
 
 Licensed under **GPL-3.0** (see `LICENSE` and `THIRD_PARTY_NOTICES.md`).
-
-Cover art inspiration: **ZestyRoachArt** — [Mario Kart Wii custom cover on DeviantArt](https://www.deviantart.com/zestyroachart/art/Mario-Kart-Wii-custom-cover-984524776).

@@ -151,17 +151,40 @@ if command -v pm_platform_helper >/dev/null 2>&1; then
   pm_platform_helper "$GAMEDIR/mkw"
 fi
 
-echo "Launching: $GAMEDIR/mkw $DISC $GAMEDIR/saves $GAMEDIR/cache" >> "$LOG"
-"$GAMEDIR/mkw" "$DISC" "$GAMEDIR/saves" "$GAMEDIR/cache" >> "$LOG" 2>&1 &
-GAME_PID=$!
+EXTRA_ARGS=""
+CODE=0
+while true; do
+  if [ -n "$EXTRA_ARGS" ]; then
+    echo "Launching: $GAMEDIR/mkw $DISC $GAMEDIR/saves $GAMEDIR/cache $EXTRA_ARGS" >> "$LOG"
+    "$GAMEDIR/mkw" "$DISC" "$GAMEDIR/saves" "$GAMEDIR/cache" "$EXTRA_ARGS" >> "$LOG" 2>&1 &
+  else
+    echo "Launching: $GAMEDIR/mkw $DISC $GAMEDIR/saves $GAMEDIR/cache" >> "$LOG"
+    "$GAMEDIR/mkw" "$DISC" "$GAMEDIR/saves" "$GAMEDIR/cache" >> "$LOG" 2>&1 &
+  fi
+  GAME_PID=$!
 
-if command -v python3 >/dev/null 2>&1 && [ -f "$GAMEDIR/helpers/exit_combo.py" ]; then
-  python3 "$GAMEDIR/helpers/exit_combo.py" "$GAME_PID" >> "$LOG" 2>&1 &
-  COMBO_PID=$!
-fi
+  COMBO_PID=""
+  if command -v python3 >/dev/null 2>&1 && [ -f "$GAMEDIR/helpers/exit_combo.py" ]; then
+    python3 "$GAMEDIR/helpers/exit_combo.py" "$GAME_PID" >> "$LOG" 2>&1 &
+    COMBO_PID=$!
+  fi
 
-wait "$GAME_PID"
-CODE=$?
+  wait "$GAME_PID"
+  CODE=$?
+  GAME_PID=""
+  if [ -n "$COMBO_PID" ]; then
+    kill "$COMBO_PID" 2>/dev/null || true
+    wait "$COMBO_PID" 2>/dev/null || true
+    COMBO_PID=""
+  fi
+  if [ "$CODE" -eq 42 ]; then
+    echo "=== mkw returning to launcher (code 42) ===" >> "$LOG"
+    EXTRA_ARGS="--launcher"
+    sleep 0.3
+    continue
+  fi
+  break
+done
 [ "$CODE" -eq 143 ] && CODE=0
 echo "=== mkw exited with code $CODE ===" >> "$LOG"
 exit "$CODE"

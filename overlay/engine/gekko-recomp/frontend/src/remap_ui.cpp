@@ -22,8 +22,9 @@ constexpr int kButtonRows = 12;
 constexpr int kRowDpadStick = 12;
 constexpr int kRowSave = 13;
 constexpr int kRowReset = 14;
-constexpr int kRowCancel = 15;
-constexpr int kTotalRows = 16;
+constexpr int kRowExitLauncher = 15;
+constexpr int kRowCancel = 16;
+constexpr int kTotalRows = 17;
 
 constexpr std::uint64_t kComboHoldNs = 800000000ull;   // 0.8s
 constexpr std::uint64_t kBindTimeoutNs = 3000000000ull; // 3.0s
@@ -200,6 +201,7 @@ void rebuild_snapshot_locked() {
     s.rows[kRowDpadStick] = dpad_mode_label(g_state.draft.dpad_as_stick);
     s.rows[kRowSave] = "SAVE TO CONTROLS.CFG";
     s.rows[kRowReset] = "RESET TO DEFAULTS";
+    s.rows[kRowExitLauncher] = "RELAUNCH MENU";
     s.rows[kRowCancel] = "EXIT WITHOUT SAVING";
 }
 
@@ -337,8 +339,10 @@ bool RemapUi::is_open() const {
     return g_state.open.load(std::memory_order_relaxed);
 }
 
-bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfig& active_cfg, bool& saved_out) {
+bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfig& active_cfg,
+                     bool& saved_out, bool& exit_to_launcher_out) {
     saved_out = false;
+    exit_to_launcher_out = false;
     const std::uint32_t mask = raw_mask(raw_pad, active_cfg.trigger_threshold);
     const MenuNav nav = menu_nav_from_config(active_cfg);
     std::lock_guard<std::mutex> lock(g_state.mu);
@@ -497,6 +501,11 @@ bool RemapUi::update(const Gamepad& raw_pad, std::uint64_t now_ns, ControlsConfi
             g_state.draft.path = path;
             g_state.status = "RESET TO DEFAULTS (NOT SAVED)";
             g_state.status_until_ns = now_ns + 1800000000ull;
+        } else if (sel == kRowExitLauncher) {
+            exit_to_launcher_out = true;
+            g_state.open.store(false, std::memory_order_relaxed);
+            g_state.drain_close_release = true;
+            emit_log("Controls: exiting back to launcher\n");
         } else if (sel == kRowCancel) {
             g_state.open.store(false, std::memory_order_relaxed);
             g_state.drain_close_release = true;
@@ -543,7 +552,7 @@ void RemapUi::draw(int width, int height) {
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (ensure_gl()) {
-        const int scale = std::max(1, std::min(width / 260, height / 210));
+        const int scale = std::max(1, std::min(width / 260, height / 220));
         const float cw = 6.0f * scale;
         const float ch = 8.0f * scale;
         const float row_h = ch + float(scale) * 1.5f;
@@ -578,14 +587,16 @@ void RemapUi::draw(int width, int height) {
                           panel_w - float(scale) * 4.0f, row_h, hi);
             }
             const Color label_c = sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.82f, 0.85f, 0.90f, 1.0f};
-            const Color val_c = (sel && snap.binding) ? Color{1.0f, 0.90f, 0.30f, 1.0f}
-                              : (i >= kRowSave)       ? Color{0.55f, 0.92f, 0.62f, 1.0f}
-                                                      : Color{0.96f, 0.82f, 0.40f, 1.0f};
+            const Color val_c = (sel && snap.binding)   ? Color{1.0f, 0.90f, 0.30f, 1.0f}
+                              : (i == kRowExitLauncher) ? Color{1.0f, 0.58f, 0.42f, 1.0f}
+                              : (i >= kRowSave)         ? Color{0.55f, 0.92f, 0.62f, 1.0f}
+                                                        : Color{0.96f, 0.82f, 0.40f, 1.0f};
             std::string left;
             if (i < kButtonRows) left = kRowNames[i];
             else if (i == kRowDpadStick) left = "DPAD AS STICK";
             else if (i == kRowSave) left = "SAVE & CLOSE";
             else if (i == kRowReset) left = "RESET DEFAULTS";
+            else if (i == kRowExitLauncher) left = "EXIT TO LAUNCHER";
             else left = "CANCEL";
 
             const std::string right = (sel && snap.binding)
