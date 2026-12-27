@@ -77,9 +77,19 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
             if (end != val.c_str()) {
                 out.draw_rate = (v == 30) ? 30 : 0;
             }
+        } else if (key == "render_scale") {
+            const std::string t = lower(val);
+            if (t == "50" || t == "0.5" || t == "0.5x" || t == "half" || t == "perf") out.render_scale = 50;
+            else if (t == "100" || t == "1" || t == "1.0" || t == "1x" || t == "native") out.render_scale = 100;
+            else if (t == "150" || t == "1.5" || t == "1.5x" || t == "hd") out.render_scale = 150;
+            else if (t == "200" || t == "2" || t == "2.0" || t == "2x" || t == "high") out.render_scale = 200;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid render_scale '" + val + "'";
+            }
         } else if (key == "half_resolution") {
             bool b = false;
-            if (parse_bool(val, b)) out.half_resolution = b;
+            if (parse_bool(val, b)) out.render_scale = b ? 50 : 100;
             else {
                 if (!warning.empty()) warning += "; ";
                 warning += "invalid half_resolution '" + val + "'";
@@ -102,6 +112,13 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
             else {
                 if (!warning.empty()) warning += "; ";
                 warning += "invalid show_fps '" + val + "'";
+            }
+        } else if (key == "copy_sync") {
+            bool b = false;
+            if (parse_bool(val, b)) out.copy_sync = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid copy_sync '" + val + "'";
             }
         } else if (key == "ios_trace") {
             bool b = false;
@@ -128,6 +145,9 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
         error = "cannot open " + tmp + " for writing";
         return false;
     }
+    const int scale = (cfg.render_scale == 50 || cfg.render_scale == 150 || cfg.render_scale == 200)
+                          ? cfg.render_scale
+                          : 100;
     std::fprintf(f,
                  "# Mario Kart Wii PortMaster launcher settings.\n"
                  "# Edit directly or change them in the on-device Launcher menu.\n"
@@ -135,24 +155,27 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "show_launcher = %s\n"
                  "# 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS\n"
                  "draw_rate = %d\n"
-                 "# Render quality: off = native (640x480), on = performance (half res)\n"
-                 "half_resolution = %s\n"
+                 "# Internal render scale: 50 (0.5x), 100 (1x native), 150 (1.5x / 960x720), 200 (2x)\n"
+                 "render_scale = %d\n"
                  "# 480 or 456\n"
                  "efb_height = %d\n"
                  "# 0 = auto/default, 1..4\n"
                  "queued_tasks = %d\n"
                  "# On-screen FPS overlay (in-game toggle: Select+D-Down or F3)\n"
                  "show_fps = %s\n"
+                 "# Diagnostic CPU sync texture copies (slower; forces EFB=528 to debug glitches)\n"
+                 "copy_sync = %s\n"
                  "# Log every Wii IOS call (slower; debugging only)\n"
                  "ios_trace = %s\n"
                  "# Reserved for future Retro Rewind support\n"
                  "target = %s\n",
                  cfg.show_launcher ? "on" : "off",
                  (cfg.draw_rate == 30) ? 30 : 0,
-                 cfg.half_resolution ? "on" : "off",
+                 scale,
                  (cfg.efb_height <= 456) ? 456 : 480,
                  std::clamp(cfg.queued_tasks, 0, 4),
                  cfg.show_fps ? "on" : "off",
+                 cfg.copy_sync ? "on" : "off",
                  cfg.ios_trace ? "on" : "off",
                  cfg.target.empty() ? "mkw" : cfg.target.c_str());
     const bool ok = std::fflush(f) == 0 && std::fclose(f) == 0;

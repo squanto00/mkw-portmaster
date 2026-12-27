@@ -1,4 +1,5 @@
 #include "launcher_ui.hpp"
+#include "rksys_edit.hpp"
 #include "ui_draw.hpp"
 
 #include <starlet/host/pad.hpp>
@@ -8,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -26,6 +28,8 @@ using ui::Vertex;
 enum class Screen {
     home,
     controls,
+    licenses,
+    rename_license,
     settings,
     input_test,
 };
@@ -34,10 +38,11 @@ enum class Screen {
 constexpr int kHomePlay = 0;
 constexpr int kHomeRetro = 1;
 constexpr int kHomeControls = 2;
-constexpr int kHomeSettings = 3;
-constexpr int kHomeTest = 4;
-constexpr int kHomeQuit = 5;
-constexpr int kHomeCount = 6;
+constexpr int kHomeLicenses = 3;
+constexpr int kHomeSettings = 4;
+constexpr int kHomeTest = 5;
+constexpr int kHomeQuit = 6;
+constexpr int kHomeCount = 7;
 
 // Controls rows.
 constexpr int kCtrlButtons = 12;
@@ -57,12 +62,46 @@ constexpr int kSetRenderQuality = 1;
 constexpr int kSetEfbHeight = 2;
 constexpr int kSetQueue = 3;
 constexpr int kSetShowFps = 4;
-constexpr int kSetIosTrace = 5;
-constexpr int kSetShowLauncher = 6;
-constexpr int kSetSave = 7;
-constexpr int kSetReset = 8;
-constexpr int kSetCancel = 9;
-constexpr int kSetCount = 10;
+constexpr int kSetCopySync = 5;
+constexpr int kSetIosTrace = 6;
+constexpr int kSetShowLauncher = 7;
+constexpr int kSetSave = 8;
+constexpr int kSetReset = 9;
+constexpr int kSetCancel = 10;
+constexpr int kSetCount = 11;
+
+constexpr int kOskRows = 6; // 5 character rows + 1 action row
+constexpr int kOskCols = 9;
+constexpr const char* kOskGrid[5][kOskCols] = {
+    {"A", "B", "C", "D", "E", "F", "G", "H", "I"},
+    {"J", "K", "L", "M", "N", "O", "P", "Q", "R"},
+    {"S", "T", "U", "V", "W", "X", "Y", "Z", "0"},
+    {"1", "2", "3", "4", "5", "6", "7", "8", "9"},
+    {"-", "_", ".", "!", "?", "&", "+", ",", "SPC"},
+};
+constexpr const char* kOskActions[4] = {"DEL", "CLR", "SAVE", "CANCEL"};
+
+const int kRenderScales[4] = {50, 100, 150, 200};
+
+int scale_index_of(int pct) {
+    for (int i = 0; i < 4; ++i)
+        if (kRenderScales[i] == pct) return i;
+    return 1;
+}
+
+std::string render_quality_label(int pct, int efb_h) {
+    int num = 1, den = 1;
+    const char* tag = "1X";
+    switch (pct) {
+    case 50:  num = 1; den = 2; tag = "0.5X"; break;
+    case 150: num = 3; den = 2; tag = "1.5X"; break;
+    case 200: num = 2; den = 1; tag = "2X"; break;
+    default:  num = 1; den = 1; tag = "1X"; break;
+    }
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%s (%dx%d)", tag, 640 * num / den, efb_h * num / den);
+    return buf;
+}
 
 const char* kCtrlNames[kCtrlButtons] = {
     "A (GAS)",   "B (BRAKE)", "X",        "Y",
@@ -192,6 +231,15 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
     ControlsConfig ctrl_draft = controls_cfg;
     LauncherConfig set_draft = launcher_cfg;
 
+    RksysFile rksys;
+    RksysStatus rksys_status = RksysStatus::not_found;
+    std::string rksys_err;
+    int lic_sel = 0;
+    int edit_slot = -1;
+    std::string name_buf;
+    int osk_row = 0;
+    int osk_col = 0;
+
     bool binding = false;
     bool bind_wait_release = false;
     std::uint64_t bind_deadline_ns = 0;
@@ -307,6 +355,16 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     binding = false;
                     bind_wait_release = false;
                     screen = Screen::controls;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (home_sel == kHomeLicenses) {
+                    const std::string path = find_rksys_path(opts.saves_dir);
+                    rksys_status = load_rksys(path, rksys, rksys_err);
+                    if (rksys_status != RksysStatus::ok) {
+                        say("Licenses: " + rksys_err + " (" + path + ")\n");
+                    }
+                    lic_sel = 0;
+                    screen = Screen::licenses;
                     wait_initial_release = true;
                     status.clear();
                 } else if (home_sel == kHomeSettings) {
@@ -435,6 +493,106 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     }
                 }
             }
+        } else if (screen == Screen::licenses) {
+            const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
+            const int rows = (rksys_status == RksysStatus::ok) ? 5 : 1;
+            if (dir != 0 && !wait_initial_release) {
+                if (dir != repeat_dir) {
+                    repeat_dir = dir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    lic_sel = (lic_sel + dir + rows) % rows;
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    lic_sel = (lic_sel + dir + rows) % rows;
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            if (press_back) {
+                screen = Screen::home;
+                wait_initial_release = true;
+                status.clear();
+            } else if (press_confirm) {
+                if (rksys_status != RksysStatus::ok || lic_sel == 4) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (rksys.slots[std::size_t(lic_sel)].occupied) {
+                    edit_slot = lic_sel;
+                    name_buf = rksys.slots[std::size_t(lic_sel)].name;
+                    osk_row = 0;
+                    osk_col = 0;
+                    screen = Screen::rename_license;
+                    wait_initial_release = true;
+                    status.clear();
+                } else {
+                    set_status("EMPTY SLOT - CREATE IN GAME FIRST", now, 2000000000ull);
+                }
+            }
+        } else if (screen == Screen::rename_license) {
+            const int vdir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
+            if (vdir != 0 && !wait_initial_release) {
+                if (vdir != repeat_dir) {
+                    repeat_dir = vdir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    osk_row = (osk_row + vdir + kOskRows) % kOskRows;
+                    if (osk_row == 5 && osk_col > 3) osk_col = std::min(3, osk_col / 2);
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    osk_row = (osk_row + vdir + kOskRows) % kOskRows;
+                    if (osk_row == 5 && osk_col > 3) osk_col = std::min(3, osk_col / 2);
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            const int col_count = (osk_row == 5) ? 4 : kOskCols;
+            const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
+            if (lr != 0) osk_col = (osk_col + lr + col_count) % col_count;
+
+            auto save_name = [&] {
+                std::string err;
+                if (!rename_rksys_license(rksys, edit_slot, name_buf, err)) {
+                    set_status(upper_trunc(err, 40), now, 2500000000ull);
+                    say("Licenses: rename failed: " + err + "\n");
+                    return;
+                }
+                say("Licenses: renamed slot " + std::to_string(edit_slot + 1) + " to '" +
+                    rksys.slots[std::size_t(edit_slot)].name + "'\n");
+                screen = Screen::licenses;
+                wait_initial_release = true;
+                set_status("RENAMED & SAVED (BACKUP .BAK)", now, 2400000000ull);
+            };
+
+            if (press_back) {
+                screen = Screen::licenses;
+                wait_initial_release = true;
+                status.clear();
+            } else if (press_clear) {
+                if (!name_buf.empty()) name_buf.pop_back();
+            } else if (press_save) {
+                save_name();
+            } else if (press_confirm) {
+                if (osk_row < 5) {
+                    if (name_buf.size() < 10) {
+                        const char* cell = kOskGrid[osk_row][osk_col];
+                        name_buf.push_back((cell[0] == 'S' && cell[1] == 'P') ? ' ' : cell[0]);
+                    } else {
+                        set_status("MAX 10 CHARACTERS", now, 1200000000ull);
+                    }
+                } else {
+                    if (osk_col == 0) {
+                        if (!name_buf.empty()) name_buf.pop_back();
+                    } else if (osk_col == 1) {
+                        name_buf.clear();
+                    } else if (osk_col == 2) {
+                        save_name();
+                    } else {
+                        screen = Screen::licenses;
+                        wait_initial_release = true;
+                        status.clear();
+                    }
+                }
+            }
         } else if (screen == Screen::settings) {
             const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
             if (dir != 0 && !wait_initial_release) {
@@ -452,11 +610,19 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
             auto cycle_setting = [&](int row, int step) {
                 if (row == kSetDrawRate) set_draft.draw_rate = (set_draft.draw_rate == 30) ? 0 : 30;
-                else if (row == kSetRenderQuality) set_draft.half_resolution = !set_draft.half_resolution;
-                else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
+                else if (row == kSetRenderQuality) {
+                    const int idx = (scale_index_of(set_draft.render_scale) + step + 4) % 4;
+                    set_draft.render_scale = kRenderScales[idx];
+                    if (set_draft.render_scale >= 150)
+                        set_status("1.5X/2X MAY LOWER FPS ON RK3566", now, 2200000000ull);
+                } else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
                 else if (row == kSetQueue) set_draft.queued_tasks = (set_draft.queued_tasks + step + 5) % 5;
                 else if (row == kSetShowFps) set_draft.show_fps = !set_draft.show_fps;
-                else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
+                else if (row == kSetCopySync) {
+                    set_draft.copy_sync = !set_draft.copy_sync;
+                    if (set_draft.copy_sync)
+                        set_status("CPU SYNC: SLOWER, FORCES EFB=528", now, 2400000000ull);
+                } else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
                 else if (row == kSetShowLauncher) set_draft.show_launcher = !set_draft.show_launcher;
             };
             auto save_settings = [&] {
@@ -536,6 +702,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             std::string title_txt = "MARIO KART WII  //  ";
             if (screen == Screen::home) title_txt += "LAUNCHER";
             else if (screen == Screen::controls) title_txt += "CONTROLS & REMAP";
+            else if (screen == Screen::licenses) title_txt += "LICENSES";
+            else if (screen == Screen::rename_license) title_txt += "RENAME LICENSE";
             else if (screen == Screen::settings) title_txt += "SETTINGS";
             else title_txt += "INPUT TEST";
             push_text(verts, pad_x, float(scale) * 5.0f, scale, title_txt, {0.92f, 0.96f, 1.0f, 1.0f});
@@ -555,6 +723,10 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 legend = c_lbl + ":OPEN  SEL+ST:QUIT  REMAP:SEL+L1+R1";
             } else if (screen == Screen::controls) {
                 legend = c_lbl + ":EDIT " + y_lbl + ":CLR L/R:ADJ " + s_lbl + ":SAVE " + b_lbl + ":BACK";
+            } else if (screen == Screen::licenses) {
+                legend = c_lbl + ":RENAME  " + b_lbl + ":BACK";
+            } else if (screen == Screen::rename_license) {
+                legend = c_lbl + ":ADD " + y_lbl + ":DEL " + s_lbl + ":SAVE " + b_lbl + ":BACK";
             } else if (screen == Screen::settings) {
                 legend = c_lbl + "/L/R:CHG  " + s_lbl + ":SAVE  " + b_lbl + ":BACK";
             } else {
@@ -577,11 +749,12 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
 
                 const float list_top = body_top + ch + float(scale) * 7.0f;
                 const float row_gap = float(scale) * 4.0f;
-                const float row_h = std::min(ch + float(scale) * 11.0f, (body_h - ch - float(scale) * 9.0f) / kHomeCount - row_gap);
+                const float row_h = std::min(ch + float(scale) * 10.0f, (body_h - ch - float(scale) * 9.0f) / kHomeCount - row_gap);
                 const char* labels[kHomeCount] = {
                     "PLAY MARIO KART WII",
                     "RETRO REWIND",
                     "CONTROLS & REMAP",
+                    "LICENSES",
                     "SETTINGS",
                     "INPUT TEST",
                     "QUIT",
@@ -590,7 +763,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "USA / RMCE01",
                     "COMING SOON",
                     "REMAP BUTTONS",
-                    "FPS / EFB / LOG",
+                    "RENAME SAVE",
+                    "RES / FPS / EFB",
                     "LIVE CHECK",
                     "BACK TO DARKOS",
                 };
@@ -686,15 +860,131 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     const float rx = card_x + card_w - float(rdisp.size()) * cw - float(scale) * 8.0f;
                     push_text(verts, rx, ty, scale, rdisp, vc);
                 }
+            } else if (screen == Screen::licenses) {
+                push_quad(verts, card_x, body_top, card_w, body_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+                const std::string pstr = "SAVE: " + upper_trunc(rksys.path.empty() ? "RKSYS.DAT" : rksys.path,
+                                                                std::max<std::size_t>(24, std::size_t((card_w - 16.0f * scale) / cw) - 6));
+                push_text(verts, card_x + float(scale) * 6.0f, body_top + float(scale) * 5.0f, scale, pstr, {0.58f, 0.72f, 0.88f, 1.0f});
+
+                if (rksys_status != RksysStatus::ok) {
+                    push_text(verts, card_x + float(scale) * 6.0f, body_top + ch + float(scale) * 14.0f, scale,
+                              upper_trunc(rksys_err, 46), {1.0f, 0.56f, 0.45f, 1.0f});
+                    const float ry = body_top + 2.0f * ch + float(scale) * 24.0f;
+                    const float rh = ch + float(scale) * 10.0f;
+                    push_quad(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh, {0.15f, 0.34f, 0.56f, 1.0f});
+                    push_border(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh, float(scale), {0.42f, 0.76f, 1.0f, 1.0f});
+                    push_text(verts, card_x + float(scale) * 12.0f, ry + (rh - ch) * 0.5f, scale, "> BACK", {1.0f, 1.0f, 1.0f, 1.0f});
+                } else {
+                    const float list_top = body_top + ch + float(scale) * 12.0f;
+                    const float row_gap = float(scale) * 4.0f;
+                    const float row_h = std::min(ch + float(scale) * 11.0f, (body_h - ch - float(scale) * 18.0f) / 5.0f - row_gap);
+                    for (int i = 0; i < 5; ++i) {
+                        const float ry = list_top + float(i) * (row_h + row_gap);
+                        const bool sel = (i == lic_sel);
+                        const bool occupied = (i < 4) && rksys.slots[std::size_t(i)].occupied;
+                        push_quad(verts, card_x + float(scale) * 4.0f, ry, card_w - float(scale) * 8.0f, row_h,
+                                  sel ? Color{0.15f, 0.34f, 0.56f, 1.0f} : Color{0.09f, 0.12f, 0.18f, 1.0f});
+                        push_border(verts, card_x + float(scale) * 4.0f, ry, card_w - float(scale) * 8.0f, row_h, float(scale),
+                                    sel ? Color{0.42f, 0.76f, 1.0f, 1.0f} : Color{0.18f, 0.24f, 0.34f, 1.0f});
+                        std::string left, right;
+                        Color vc{0.62f, 0.68f, 0.76f, 1.0f};
+                        if (i < 4) {
+                            left = "LICENSE " + std::to_string(i + 1);
+                            if (occupied) {
+                                right = rksys.slots[std::size_t(i)].name.empty() ? "(UNNAMED)" : rksys.slots[std::size_t(i)].name;
+                                vc = Color{0.96f, 0.84f, 0.42f, 1.0f};
+                            } else {
+                                right = "EMPTY";
+                            }
+                        } else {
+                            left = "BACK";
+                            right = "HOME";
+                            vc = Color{0.58f, 0.84f, 1.0f, 1.0f};
+                        }
+                        const float ty = ry + (row_h - ch) * 0.5f;
+                        push_text(verts, card_x + float(scale) * 9.0f, ty, scale, (sel ? "> " : "  ") + left,
+                                  sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f});
+                        const float rx = card_x + card_w - float(right.size()) * cw - float(scale) * 10.0f;
+                        push_text(verts, rx, ty, scale, right, vc);
+                    }
+                    push_text(verts, card_x + float(scale) * 6.0f, body_top + body_h - ch - float(scale) * 4.0f, scale,
+                              "BACKS UP ORIGINAL SAVE TO RKSYS.DAT.BAK", {0.58f, 0.72f, 0.88f, 1.0f});
+                }
+            } else if (screen == Screen::rename_license) {
+                push_quad(verts, card_x, body_top, card_w, body_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+
+                // Live name box.
+                const float box_x = card_x + float(scale) * 8.0f;
+                const float box_y = body_top + float(scale) * 6.0f;
+                const float box_w = card_w - float(scale) * 16.0f;
+                const float box_h = ch + float(scale) * 10.0f;
+                push_quad(verts, box_x, box_y, box_w, box_h, {0.04f, 0.06f, 0.10f, 1.0f});
+                push_border(verts, box_x, box_y, box_w, box_h, float(scale), {0.42f, 0.76f, 1.0f, 1.0f});
+                std::string shown = name_buf;
+                if (shown.size() < 10) shown.push_back('_');
+                char slot_lbl[24];
+                std::snprintf(slot_lbl, sizeof slot_lbl, "SLOT %d:", edit_slot + 1);
+                push_text(verts, box_x + float(scale) * 6.0f, box_y + (box_h - ch) * 0.5f, scale, slot_lbl, {0.60f, 0.78f, 0.96f, 1.0f});
+                push_text(verts, box_x + float(scale) * 6.0f + 9.0f * cw, box_y + (box_h - ch) * 0.5f, scale, shown, {1.0f, 0.92f, 0.45f, 1.0f});
+                char len_lbl[16];
+                std::snprintf(len_lbl, sizeof len_lbl, "%zu/10", name_buf.size());
+                push_text(verts, box_x + box_w - float(std::strlen(len_lbl)) * cw - float(scale) * 6.0f,
+                          box_y + (box_h - ch) * 0.5f, scale, len_lbl, {0.62f, 0.74f, 0.88f, 1.0f});
+
+                // On-screen keyboard grid (5x9 chars + 4 action buttons).
+                const float grid_top = box_y + box_h + float(scale) * 6.0f;
+                const float gap = float(scale) * 2.5f;
+                const float cell_w = (box_w - gap * float(kOskCols - 1)) / float(kOskCols);
+                const float avail_h = body_top + body_h - grid_top - float(scale) * 14.0f;
+                const float cell_h = std::min(ch + float(scale) * 8.0f, (avail_h - gap * float(kOskRows - 1)) / float(kOskRows));
+
+                for (int r = 0; r < 5; ++r) {
+                    for (int c = 0; c < kOskCols; ++c) {
+                        const float kx = box_x + float(c) * (cell_w + gap);
+                        const float ky = grid_top + float(r) * (cell_h + gap);
+                        const bool sel = (r == osk_row && c == osk_col);
+                        push_quad(verts, kx, ky, cell_w, cell_h,
+                                  sel ? Color{0.18f, 0.46f, 0.74f, 1.0f} : Color{0.10f, 0.14f, 0.21f, 1.0f});
+                        push_border(verts, kx, ky, cell_w, cell_h, float(scale) * 0.8f,
+                                    sel ? Color{0.58f, 0.88f, 1.0f, 1.0f} : Color{0.20f, 0.28f, 0.40f, 1.0f});
+                        const std::string lbl = kOskGrid[r][c];
+                        const float tx = kx + (cell_w - float(lbl.size()) * cw) * 0.5f;
+                        const float ty = ky + (cell_h - ch) * 0.5f;
+                        push_text(verts, tx, ty, scale, lbl, sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.90f, 0.96f, 1.0f});
+                    }
+                }
+                const float act_w = (box_w - gap * 3.0f) / 4.0f;
+                const float act_y = grid_top + 5.0f * (cell_h + gap);
+                for (int a = 0; a < 4; ++a) {
+                    const float ax = box_x + float(a) * (act_w + gap);
+                    const bool sel = (osk_row == 5 && osk_col == a);
+                    const Color base = (a == 2) ? Color{0.12f, 0.34f, 0.22f, 1.0f} : Color{0.12f, 0.15f, 0.22f, 1.0f};
+                    const Color hi = (a == 2) ? Color{0.20f, 0.58f, 0.34f, 1.0f} : Color{0.18f, 0.42f, 0.68f, 1.0f};
+                    push_quad(verts, ax, act_y, act_w, cell_h, sel ? hi : base);
+                    push_border(verts, ax, act_y, act_w, cell_h, float(scale),
+                                sel ? Color{0.70f, 0.94f, 1.0f, 1.0f} : Color{0.24f, 0.34f, 0.48f, 1.0f});
+                    const std::string lbl = kOskActions[a];
+                    const float tx = ax + (act_w - float(lbl.size()) * cw) * 0.5f;
+                    const float ty = act_y + (cell_h - ch) * 0.5f;
+                    push_text(verts, tx, ty, scale, lbl,
+                              sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : (a == 2 ? Color{0.52f, 0.94f, 0.64f, 1.0f} : Color{0.84f, 0.90f, 0.96f, 1.0f}));
+                }
+                if (edit_slot >= 0 && rksys.slots[std::size_t(edit_slot)].has_non_ascii) {
+                    push_text(verts, box_x, body_top + body_h - ch - float(scale) * 3.0f, scale,
+                              "NOTE: NON-ASCII CHARS SHOWN AS ?", {0.96f, 0.72f, 0.36f, 1.0f});
+                }
             } else if (screen == Screen::settings) {
-                const float row_gap = float(scale) * 3.0f;
-                const float row_h = std::min(ch + float(scale) * 9.0f, (body_h - float(scale) * 6.0f) / kSetCount - row_gap);
+                const float row_gap = float(scale) * 2.5f;
+                const float row_h = std::min(ch + float(scale) * 8.0f, (body_h - float(scale) * 6.0f) / kSetCount - row_gap);
                 const char* names[kSetCount] = {
                     "FRAME RATE CAP",
                     "RENDER QUALITY",
                     "INTERNAL EFB HEIGHT",
                     "GL TASK QUEUE",
                     "SHOW FPS (SEL+DN)",
+                    "COPY MODE",
                     "IOS TRACE LOG",
                     "LAUNCHER ON BOOT",
                     "SAVE & BACK",
@@ -703,10 +993,12 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 };
                 std::string vals[kSetCount];
                 vals[kSetDrawRate] = (set_draft.draw_rate == 30) ? "30 FPS CAP" : "AUTO (60 FPS)";
-                vals[kSetRenderQuality] = set_draft.half_resolution ? "PERFORMANCE (1/2)" : "NATIVE";
-                vals[kSetEfbHeight] = std::to_string(set_draft.efb_height);
+                const int eff_efb_h = set_draft.copy_sync ? 528 : set_draft.efb_height;
+                vals[kSetRenderQuality] = render_quality_label(set_draft.render_scale, eff_efb_h);
+                vals[kSetEfbHeight] = set_draft.copy_sync ? "528 (SYNC)" : std::to_string(set_draft.efb_height);
                 vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
                 vals[kSetShowFps] = set_draft.show_fps ? "ON" : "OFF";
+                vals[kSetCopySync] = set_draft.copy_sync ? "CPU SYNC (DIAG)" : "GPU FAST";
                 vals[kSetIosTrace] = set_draft.ios_trace ? "ON (DEBUG)" : "OFF";
                 vals[kSetShowLauncher] = set_draft.show_launcher ? "ON" : "OFF (HOLD L1)";
                 vals[kSetSave] = "LAUNCHER.CFG";

@@ -1,8 +1,8 @@
 diff --git a/engine/gekko-recomp/CMakeLists.txt b/engine/gekko-recomp/CMakeLists.txt
-index 4d1d740..7b7b413 100644
+index 4d1d740..68f1aa1 100644
 --- a/engine/gekko-recomp/CMakeLists.txt
 +++ b/engine/gekko-recomp/CMakeLists.txt
-@@ -33,7 +33,14 @@ option(GC_FRONTEND "Build the SDL2/GLES frontend" OFF)
+@@ -33,7 +33,15 @@ option(GC_FRONTEND "Build the SDL2/GLES frontend" OFF)
  if(GC_FRONTEND)
      find_path(SDL2_INCLUDE_DIR SDL.h PATH_SUFFIXES SDL2 REQUIRED)
      find_library(SDL2_LIBRARY NAMES SDL2 SDL2-2.0 REQUIRED)
@@ -13,6 +13,7 @@ index 4d1d740..7b7b413 100644
 +        frontend/src/launcher_cfg.cpp
 +        frontend/src/launcher_ui.cpp
 +        frontend/src/remap_ui.cpp
++        frontend/src/rksys_edit.cpp
 +        frontend/src/ui_draw.cpp
 +        recompiler/module_entries.cpp)
      target_include_directories(gcrt_frontend PUBLIC frontend/include PRIVATE "${SDL2_INCLUDE_DIR}")
@@ -32,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..2606956 100644
+index 29d7e49..4954381 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,11 @@
@@ -118,7 +119,7 @@ index 29d7e49..2606956 100644
      void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
          if (!efb_dump.empty() && ++copies % 120 == 0) {
              char name[64];
-@@ -287,12 +342,12 @@ public:
+@@ -287,12 +342,15 @@ public:
              write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
              log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
          }
@@ -126,15 +127,19 @@ index 29d7e49..2606956 100644
 +        r_.copy_display(plan, phys(xfb), ram_remaining(xfb));
      }
      void texture_copy(const sg::TextureCopy& plan, std::uint32_t address) override {
-         static const bool sync = std::getenv("GCRT_COPY_SYNC") != nullptr;
+-        static const bool sync = std::getenv("GCRT_COPY_SYNC") != nullptr;
 -        if (sync) r_.copy_texture(plan, phys(address), kRamSize - (address & 0x01FFFFFF));
 -        else r_.copy_texture_resident(plan, phys(address), kRamSize - (address & 0x01FFFFFF), address);
++        static const bool sync = [] {
++            const char* v = std::getenv("GCRT_COPY_SYNC");
++            return v && *v && std::strcmp(v, "0") != 0;
++        }();
 +        if (sync) r_.copy_texture(plan, phys(address), ram_remaining(address));
 +        else r_.copy_texture_resident(plan, phys(address), ram_remaining(address), address);
      }
      std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
      int snapshot_efb() override { return r_.snapshot_efb(); }
-@@ -405,31 +460,11 @@ struct Pads {
+@@ -405,31 +463,11 @@ struct Pads {
      std::uint64_t start = now_ns();
  
      Controls controls = Controls::standard;
@@ -169,7 +174,7 @@ index 29d7e49..2606956 100644
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +497,45 @@ struct Pads {
+@@ -462,15 +500,45 @@ struct Pads {
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -218,7 +223,7 @@ index 29d7e49..2606956 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -706,6 +771,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -706,6 +774,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -229,7 +234,7 @@ index 29d7e49..2606956 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +784,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +787,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -239,7 +244,7 @@ index 29d7e49..2606956 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +804,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +807,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -247,7 +252,7 @@ index 29d7e49..2606956 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +815,35 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +818,36 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -271,11 +276,12 @@ index 29d7e49..2606956 100644
 +        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
 +        std::string lwarn;
 +        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
-+            log("Launcher: loaded %s (show=%s, draw_rate=%d, half_res=%s, efb=%d, queue=%d, fps=%s, ios_trace=%s)\n",
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, scale=%d%%, efb=%d, queue=%d, fps=%s, copy_sync=%s, ios_trace=%s)\n",
 +                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
-+                launcher_cfg.draw_rate, launcher_cfg.half_resolution ? "on" : "off",
++                launcher_cfg.draw_rate, launcher_cfg.render_scale,
 +                launcher_cfg.efb_height, launcher_cfg.queued_tasks,
 +                launcher_cfg.show_fps ? "on" : "off",
++                launcher_cfg.copy_sync ? "on" : "off",
 +                launcher_cfg.ios_trace ? "on" : "off");
 +            if (!lwarn.empty()) log("Launcher warning: %s\n", lwarn.c_str());
 +        }
@@ -283,7 +289,7 @@ index 29d7e49..2606956 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +864,42 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +868,53 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -296,6 +302,7 @@ index 29d7e49..2606956 100644
 +        lopts.title = game.title ? game.title : "Port";
 +        lopts.disc_path = disc;
 +        lopts.disc_label = game.disc_name ? game.disc_name : "";
++        lopts.saves_dir = saves;
 +        lopts.by_label = by_label;
 +        lopts.force_open = force_launcher;
 +        lopts.logger = [](const char* msg) { log("%s", msg); };
@@ -316,6 +323,16 @@ index 29d7e49..2606956 100644
 +    if (!env_set("MKW_QUEUED_TASKS")) queued_tasks = static_cast<unsigned>(std::max(0, launcher_cfg.queued_tasks));
 +    if (!draw_rate_cli && !env_set("MKW_DRAW_RATE") && !env_set("TEST_DRAW_RATE"))
 +        draw_rate = static_cast<unsigned>(std::max(0, launcher_cfg.draw_rate));
++    if (!env_set("GCRT_COPY_SYNC") && launcher_cfg.copy_sync)
++        setenv("GCRT_COPY_SYNC", "1", 1);
++    const bool copy_sync_active = [] {
++        const char* v = std::getenv("GCRT_COPY_SYNC");
++        return v && *v && std::strcmp(v, "0") != 0;
++    }();
++    if (copy_sync_active && !env_set("MKW_EFB_HEIGHT") && efb_height != 528) {
++        efb_height = 528;
++        log("GX: CPU sync texture copies enabled (EFB height forced to 528)\n");
++    }
 +    if (!env_set("GCRT_IOS_TRACE") && launcher_cfg.ios_trace)
 +        setenv("GCRT_IOS_TRACE", "1", 1);
 +    if (const char* v = std::getenv("MKW_SHOW_FPS"); v && *v)
@@ -326,7 +343,7 @@ index 29d7e49..2606956 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +918,13 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +933,23 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -335,14 +352,24 @@ index 29d7e49..2606956 100644
 +    limits.efb.height = efb_height;
 +    if (queued_tasks) limits.queued_tasks = queued_tasks;
      limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
-+    if (launcher_cfg.half_resolution && limits.direct.shading == sg::DirectShading::fast)
-+        limits.render_divisor = 2;
-+    log("Render: %dx%d (divisor %d, draw cap %u, GL queue %zu)\n",
-+        640 / limits.render_divisor, efb_height / limits.render_divisor, limits.render_divisor, draw_rate, limits.queued_tasks);
++    if (limits.direct.shading == sg::DirectShading::fast) {
++        switch (launcher_cfg.render_scale) {
++        case 50:  limits.render_scale_num = 1; limits.render_scale_den = 2; limits.render_divisor = 2; break;
++        case 150: limits.render_scale_num = 3; limits.render_scale_den = 2; limits.render_divisor = 1; break;
++        case 200: limits.render_scale_num = 2; limits.render_scale_den = 1; limits.render_divisor = 1; break;
++        default:  limits.render_scale_num = 1; limits.render_scale_den = 1; limits.render_divisor = 1; break;
++        }
++    }
++    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu%s)\n",
++        640 * limits.render_scale_num / limits.render_scale_den,
++        efb_height * limits.render_scale_num / limits.render_scale_den,
++        limits.render_scale_num, limits.render_scale_den,
++        draw_rate, limits.queued_tasks,
++        copy_sync_active ? ", copy_sync" : "");
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -797,11 +939,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +964,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -362,7 +389,7 @@ index 29d7e49..2606956 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +972,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +997,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -375,7 +402,7 @@ index 29d7e49..2606956 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1088,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1113,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -518,6 +545,35 @@ index 23191ba..3350fc5 100644
      bool apply_bp(std::uint32_t word);
      // A transfer of count XF words from big-endian words, within State::xf_words.
      void apply_xf(std::size_t address, const std::uint8_t* words, std::size_t count);
+diff --git a/engine/starlet/include/starlet/gx/gles/direct.hpp b/engine/starlet/include/starlet/gx/gles/direct.hpp
+index de64f5d..dd556b0 100644
+--- a/engine/starlet/include/starlet/gx/gles/direct.hpp
++++ b/engine/starlet/include/starlet/gx/gles/direct.hpp
+@@ -251,6 +251,9 @@ public:
+         // GL thread: which of the two framebuffers has an open render pass, or 0. Segments without
+         // depth stay in it, and everything here that renders elsewhere resets it.
+         unsigned* open_pass = nullptr;
++        // Rational EFB scale num/den (1/2, 1/1, 3/2, 2/1). Defaults to 1/1 (or 1/divisor if divisor > 1).
++        int scale_num = 1;
++        int scale_den = 1;
+     };
+     GlesDirect(GlesDirectLimits, FramebufferFetch, Target);
+     ~GlesDirect();
+diff --git a/engine/starlet/include/starlet/gx/gles/renderer.hpp b/engine/starlet/include/starlet/gx/gles/renderer.hpp
+index 581f329..8938de0 100644
+--- a/engine/starlet/include/starlet/gx/gles/renderer.hpp
++++ b/engine/starlet/include/starlet/gx/gles/renderer.hpp
+@@ -19,6 +19,10 @@ struct GlesLimits {
+     // 2 renders the EFB at half its width and height, with fast shading only. The game's coordinates and
+     // the sizes of EFB and XFB copies stay the console's.
+     int render_divisor = 1;
++    // Optional rational EFB scale (num/den): 1/2, 1/1, 3/2, or 2/1 (fast shading only when != 1/1).
++    // When both are 1 and render_divisor == 2, render_divisor selects 1/2 for backwards compatibility.
++    int render_scale_num = 1;
++    int render_scale_den = 1;
+     // The shape the VI output is presented in: 4:3, a game's 16:9 mode, or a port's wider view.
+     int aspect_width = 4, aspect_height = 3;
+     std::size_t texture_bytes = 32 * 1024 * 1024;
 diff --git a/engine/starlet/include/starlet/gx/indirect.hpp b/engine/starlet/include/starlet/gx/indirect.hpp
 index 8c224cf..54c0845 100644
 --- a/engine/starlet/include/starlet/gx/indirect.hpp
@@ -552,10 +608,34 @@ index 8c224cf..54c0845 100644
      for (const auto& s : snapshot.stages) if (indirect_coordinate(s)) return true;
      return false;
 diff --git a/engine/starlet/include/starlet/gx/raster.hpp b/engine/starlet/include/starlet/gx/raster.hpp
-index 5a5b9fd..8af2696 100644
+index 5a5b9fd..cedb47e 100644
 --- a/engine/starlet/include/starlet/gx/raster.hpp
 +++ b/engine/starlet/include/starlet/gx/raster.hpp
-@@ -71,8 +71,8 @@ struct GlesRasterPlan {
+@@ -8,13 +8,20 @@ struct RasterRect { int x = 0, y = 0, width = 0, height = 0; };
+ inline bool operator==(const RasterRect& a, const RasterRect& b) {
+     return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+ }
+-// An EFB rectangle in render targets of 1/divisor the EFB's size. Each edge rounds down by itself, so
++// An EFB rectangle in render targets of num/den the EFB's size. Each edge rounds down by itself, so
+ // rectangles that share an edge neither overlap nor leave a gap.
+-inline RasterRect divide_rect(const RasterRect& r, int divisor) {
+-    const auto edge = [divisor](int v) { return (v < 0 ? v - divisor + 1 : v) / divisor; };
++inline RasterRect scale_rect(const RasterRect& r, int num, int den) {
++    const auto edge = [num, den](int v) {
++        const int n = v * num;
++        return (n < 0 ? n - den + 1 : n) / den;
++    };
+     const int x = edge(r.x), y = edge(r.y);
+     return {x, y, edge(r.x + r.width) - x, edge(r.y + r.height) - y};
+ }
++// An EFB rectangle in render targets of 1/divisor the EFB's size.
++inline RasterRect divide_rect(const RasterRect& r, int divisor) {
++    return scale_rect(r, 1, divisor);
++}
+ struct RasterViewport {
+     std::array<float, 6> xf{}; // sx, sy, sz, ox, oy, oz; original depth units.
+     double left = 0, top = 0, width = 0, height = 0;
+@@ -71,8 +78,8 @@ struct GlesRasterPlan {
      std::uint8_t depth_compare = 7;
      std::uint8_t source_factor = 0, destination_factor = 0;
      std::uint8_t cull = 0; // BP encoding: back=1, front=2, both=3.
@@ -566,7 +646,7 @@ index 5a5b9fd..8af2696 100644
      // Fast domain only, constant alpha while blending: GX blends colour with the TEV alpha and
      // writes the constant. Without a second fragment output, a source-alpha source factor is
      // applied by the fragment stage (premultiply 1: a, 2: 1-a) and the source factor becomes one;
-@@ -103,7 +103,7 @@ inline bool operator==(const GlesRasterPlan& a, const GlesRasterPlan& b) {
+@@ -103,7 +110,7 @@ inline bool operator==(const GlesRasterPlan& a, const GlesRasterPlan& b) {
             a.color_write == b.color_write && a.depth_test == b.depth_test && a.depth_write == b.depth_write &&
             a.early_depth == b.early_depth && a.depth_range == b.depth_range && a.depth_compare == b.depth_compare &&
             a.source_factor == b.source_factor && a.destination_factor == b.destination_factor && a.cull == b.cull &&
@@ -904,7 +984,7 @@ index 5426de9..b64b694 100644
                                       : "gx_color" + std::to_string(code(stage.raster)) + "." + swizzle(stage.raster_swap)) << ";\n"
            << "        vec3 kc=" << konst(stage.color_konst, false) << ";\n"
 diff --git a/engine/starlet/src/gx/gles/direct.cpp b/engine/starlet/src/gx/gles/direct.cpp
-index 5013df0..50f9903 100644
+index 5013df0..8339ee0 100644
 --- a/engine/starlet/src/gx/gles/direct.cpp
 +++ b/engine/starlet/src/gx/gles/direct.cpp
 @@ -2534,7 +2534,7 @@ struct GlesDirect::Impl {
@@ -943,7 +1023,49 @@ index 5013df0..50f9903 100644
              r.scissor.width <= 0 || r.scissor.height <= 0 || !state.xf(0x1026) || state.xf(0x1005))
              return false;
          float p[6];
-@@ -4883,7 +4883,7 @@ struct GlesDirect::Impl {
+@@ -4230,7 +4230,9 @@ struct GlesDirect::Impl {
+     }
+     // The strip tile the recorded draws make, if they do.
+     std::optional<StripTile> strip_tile() const {
+-        if (!first_covers || records.empty() || records.size() > 8 || target.divisor != 1 || !target.strip_tile) return {};
++        const int sn = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? 1 : target.scale_num;
++        const int sd = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? target.divisor : target.scale_den;
++        if (!first_covers || records.empty() || records.size() > 8 || sn != sd || !target.strip_tile) return {};
+         const auto& first = raster_states[states[records[0].state].raster].raster;
+         if (first.scissor.width > EfbLayout::width / 2) return {};
+         const StripTile tile{first.scissor, first.depth_test && first.depth_write};
+@@ -4304,7 +4306,12 @@ struct GlesDirect::Impl {
+         if (!p) return false;
+         auto setup = expanded ? line_point_setup(state, *p->plan, draw.primitive) : LinePointSetup{};
+         // A line thinner than a rendered pixel would break up.
+-        if (target.divisor > 1) setup.size = std::max(setup.size, float(target.divisor));
++        {
++            const int sn = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? 1 : target.scale_num;
++            const int sd = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? target.divisor : target.scale_den;
++            if (sn < sd) setup.size = std::max(setup.size, float(sd));
++            else if (sn > sd) setup.size = std::max(setup.size * float(sn) / float(sd), 1.0f);
++        }
+         std::uint32_t planned_index;
+         if (last_state_matches(state, *p, cmpr, expanded)) {
+             planned_index = last_state.index;
+@@ -4851,12 +4858,14 @@ struct GlesDirect::Impl {
+         }
+         const auto& viewport = lower ? r.strip_viewport : r.viewport;
+         const auto& scissor = lower ? r.strip_scissor : r.scissor;
++        const int sn = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? 1 : target.scale_num;
++        const int sd = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? target.divisor : target.scale_den;
+         if (fresh || !same(gl.viewport, viewport)) {
+-            const auto v = divide_rect(viewport, target.divisor);
++            const auto v = scale_rect(viewport, sn, sd);
+             glViewport(v.x + tile_offset, v.y, v.width, v.height); gl.viewport = viewport;
+         }
+         if (fresh || !same(gl.scissor, scissor)) {
+-            const auto v = divide_rect(scissor, target.divisor);
++            const auto v = scale_rect(scissor, sn, sd);
+             glScissor(v.x + tile_offset, v.y, v.width, v.height); gl.scissor = scissor;
+         }
+         if (fresh || gl.depth_range != r.depth_range) { glDepthRangef(r.depth_range[0], r.depth_range[1]); gl.depth_range = r.depth_range; }
+@@ -4883,7 +4892,7 @@ struct GlesDirect::Impl {
          if (fresh || gl.color_mask != mask) { glColorMask(mask[0], mask[0], mask[0], mask[1]); gl.color_mask = mask; }
          if (fresh || gl.blend != r.blend) { if (r.blend) glEnable(GL_BLEND); else glDisable(GL_BLEND); gl.blend = r.blend; }
          if (r.blend) {
@@ -952,11 +1074,179 @@ index 5013df0..50f9903 100644
              const GLenum eq_alpha = r.alpha_factors ? GL_FUNC_ADD : eq_rgb;
              if (!gl.blend_eq_valid || gl.blend_eq_rgb != eq_rgb || gl.blend_eq_alpha != eq_alpha) {
                  glBlendEquationSeparate(eq_rgb, eq_alpha);
+@@ -4939,14 +4948,17 @@ struct GlesDirect::Impl {
+             if ((p.active_misc & active_fog) && p.fog.update_active(fog.parameters)) glUniform4fv(p.fog.location, 1, fog.parameters.data());
+             if ((p.active_misc & active_fog_color) && p.fog_color.update_active(fog.color)) glUniform3fv(p.fog_color.location, 1, fog.color.data());
+             if (p.active_misc & (active_fog_center | active_fog_table)) {
++                const int sn = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? 1 : target.scale_num;
++                const int sd = (target.scale_num == 1 && target.scale_den == 1 && target.divisor > 1) ? target.divisor : target.scale_den;
+                 // Programs read a table entry every 32 rendered pixels.
+                 if (p.active_misc & active_fog_center) {
+-                    const float center = fog.center / target.divisor;
++                    const float center = fog.center * float(sn) / float(sd);
+                     if (p.fog_center.update_active({{center}})) glUniform1f(p.fog_center.location, center);
+                 }
+                 if (p.active_misc & active_fog_table) {
+                     std::array<float, 10> table;
+-                    for (int i = 0; i < 10; ++i) table[i] = fog.table[std::min((i + 1) * target.divisor - 1, 9)];
++                    for (int i = 0; i < 10; ++i)
++                        table[i] = fog.table[std::clamp((i + 1) * sd / sn - 1, 0, 9)];
+                     if (p.fog_table.update_active(table)) glUniform1fv(p.fog_table.location, 10, table.data());
+                 }
+             }
 diff --git a/engine/starlet/src/gx/gles/renderer.cpp b/engine/starlet/src/gx/gles/renderer.cpp
-index d39f240..4114f82 100644
+index d39f240..9c69dae 100644
 --- a/engine/starlet/src/gx/gles/renderer.cpp
 +++ b/engine/starlet/src/gx/gles/renderer.cpp
-@@ -1886,6 +1886,7 @@ int e6(int v){return (v<<2)|(v>>4);}
+@@ -291,17 +291,30 @@ struct GlesRenderer::Impl {
+     std::thread::id owner = std::this_thread::get_id();
+     GlesLimits limits;
+     const int efb_width = EfbLayout::width, efb_height = limits.efb.height, efb_strip_height = limits.efb.strip_height();
+-    // The EFB's render targets hold one pixel per divisor x divisor EFB pixels.
+-    const int divisor = limits.render_divisor;
+-    const int render_width = efb_width / divisor, render_height = efb_height / divisor, render_strip_height = efb_strip_height / divisor;
++    // The EFB's render targets are scale_num / scale_den of the EFB's size.
++    const int scale_num = (limits.render_scale_num == 1 && limits.render_scale_den == 1 && limits.render_divisor > 1)
++                              ? 1
++                              : limits.render_scale_num;
++    const int scale_den = (limits.render_scale_num == 1 && limits.render_scale_den == 1 && limits.render_divisor > 1)
++                              ? limits.render_divisor
++                              : limits.render_scale_den;
++    const int divisor = (scale_den > 0 && scale_num < scale_den) ? scale_den : 1;
++    const int render_width = scale_den > 0 ? efb_width * scale_num / scale_den : efb_width;
++    const int render_height = scale_den > 0 ? efb_height * scale_num / scale_den : efb_height;
++    const int render_strip_height = scale_den > 0 ? efb_strip_height * scale_num / scale_den : efb_strip_height;
+     // Internal shaders address EFB rows from the top, as GX does, through GX_EFB_TOP. Those that fetch
+     // EFB texels (reads_efb) do so by EFB pixel.
+     void define_efb(GlesDrawPipeline& pipeline, bool reads_efb) const {
+         const auto end = pipeline.fragment.find('\n') + 1;
+         pipeline.fragment.insert(end, "#define GX_EFB_TOP " + std::to_string(efb_height - 1) + "\n#define GX_STRIP_TOP " +
+                                           std::to_string(efb_strip_height - 1) + "\n");
+-        if (reads_efb && divisor > 1)
+-            pipeline.fragment.insert(end, "#define texelFetch(image,pixel,lod) texelFetch(image,(pixel)/" + std::to_string(divisor) + ",lod)\n");
++        if (reads_efb && scale_num != scale_den) {
++            std::string expr = "(pixel)";
++            if (scale_num == 1) expr = "(pixel)/" + std::to_string(scale_den);
++            else if (scale_den == 1) expr = "(pixel)*" + std::to_string(scale_num);
++            else expr = "((pixel)*" + std::to_string(scale_num) + ")/" + std::to_string(scale_den);
++            pipeline.fragment.insert(end, "#define texelFetch(image,pixel,lod) texelFetch(image," + expr + ",lod)\n");
++        }
+     }
+     GLuint link_efb_program(GlesDrawPipeline pipeline, bool reads_efb = true) const {
+         define_efb(pipeline, reads_efb);
+@@ -349,14 +362,16 @@ struct GlesRenderer::Impl {
+     }
+     // glReadPixels of the bound EFB target (or a packed copy of it) in EFB pixels.
+     void read_efb_pixels(int x, int y, int width, int height, std::uint8_t* pixels) const {
+-        if (divisor == 1) { glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels); return; }
+-        const int left = x / divisor, bottom = y / divisor;
+-        const int columns = (x + width - 1) / divisor - left + 1, rows = (y + height - 1) / divisor - bottom + 1;
++        if (scale_num == scale_den) { glReadPixels(x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels); return; }
++        const int left = x * scale_num / scale_den, bottom = y * scale_num / scale_den;
++        const int columns = (x + width - 1) * scale_num / scale_den - left + 1;
++        const int rows = (y + height - 1) * scale_num / scale_den - bottom + 1;
+         std::vector<std::uint8_t> rendered(std::size_t(columns) * rows * 4);
+         glReadPixels(left, bottom, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, rendered.data());
+         for (int row = 0; row < height; ++row) for (int column = 0; column < width; ++column)
+             std::memcpy(pixels + (std::size_t(row) * width + column) * 4,
+-                        &rendered[(std::size_t((y + row) / divisor - bottom) * columns + (x + column) / divisor - left) * 4], 4);
++                        &rendered[(std::size_t((y + row) * scale_num / scale_den - bottom) * columns +
++                                   (x + column) * scale_num / scale_den - left) * 4], 4);
+     }
+     // Host bloom targets: the masked quarter-size downsample, its blur, and the
+     // eighth-size blur of that.
+@@ -384,6 +399,7 @@ struct GlesRenderer::Impl {
+     GLint format_source = -1;
+     GLuint depth_read_program = 0;
+     GLint depth_read_position = -1;
++    GLint depth_read_scale = -1;
+     // Panfrost serves glReadPixels on the CPU, into a buffer too (Mesa's texture_transfer_modes
+     // 0), waiting for the GPU at each call; there readbacks go through a compute pass instead.
+     // Mali's driver reads back faster than that pass and the wait for it.
+@@ -549,7 +565,7 @@ struct GlesRenderer::Impl {
+         glBindFramebuffer(GL_FRAMEBUFFER, strip_framebuffer);
+         glEnable(GL_SCISSOR_TEST); glDisable(GL_DITHER); glDisable(GL_RASTERIZER_DISCARD);
+         for (const auto& c : strip_clears) {
+-            const auto v = divide_rect(c.strip_rectangle, divisor);
++            const auto v = scale_rect(c.strip_rectangle, scale_num, scale_den);
+             glScissor(v.x, v.y, v.width, v.height);
+             glColorMask(c.color_write, c.color_write, c.color_write, c.alpha_write); glDepthMask(c.depth_write);
+             const auto& t = c.tile[0];
+@@ -1229,7 +1245,7 @@ void main(){
+         [&g] { return g.settle_strip(); },
+         [&g](bool strip) { g.render_tile_copies(); g.settle_clear(); if (strip && !g.tiles.empty()) g.settle_strip(); },
+         [&g](const GlesDirect::StripTile& tile) { return g.place_tile(tile); }, [&g](unsigned texture) { g.settle_copy(texture); },
+-        [&g](const std::vector<std::uint32_t>& words) { return g.internal_sources(words); }, &g.open_pass});
++        [&g](const std::vector<std::uint32_t>& words) { return g.internal_sources(words); }, &g.open_pass, scale_num, scale_den});
+         shared_direct.store(direct.get(), std::memory_order_release);
+     }
+     void flush_direct() {
+@@ -1260,8 +1276,14 @@ void main(){
+             throw std::invalid_argument("invalid GLES presentation shape");
+         if (const int s = limits.direct.snapshot_scale; s && s != 1 && s != 2 && s != 4)
+             throw std::invalid_argument("invalid EFB snapshot scale");
+-        if (divisor != 1 && (divisor != 2 || limits.direct.shading != DirectShading::fast))
+-            throw std::invalid_argument("the EFB renders at full size, or at half with fast shading");
++        const bool valid_scale =
++            (scale_num == 1 && scale_den == 1) ||
++            (limits.direct.shading == DirectShading::fast &&
++             ((scale_num == 1 && scale_den == 2) ||
++              (scale_num == 3 && scale_den == 2) ||
++              (scale_num == 2 && scale_den == 1)));
++        if (!valid_scale)
++            throw std::invalid_argument("the EFB renders at 0.5x, 1x, 1.5x, or 2x (non-1x requires fast shading)");
+         if (!glGetString(GL_VERSION)) throw std::runtime_error("GLES context is not current");
+         context_valid = true;
+         GLint major = 0, minor = 0, attributes = 0, block_bytes = 0;
+@@ -1460,8 +1482,8 @@ void main(){
+     // second block of width columns.
+     // Packs the depth (and colour) of the EFB's frame target, or of other depth and colour textures,
+     // in rendered pixels.
+-    void pack_efb(GLuint target, int x, int y, int width, int height, int scale = 1, bool with_color = false,
+-                  GLuint depth_texture = 0, GLuint color_texture = 0);
++    void pack_efb(GLuint target, int x, int y, int width, int height, int scale_num = 1, int scale_den = 1,
++                  bool with_color = false, GLuint depth_texture = 0, GLuint color_texture = 0);
+     // A peek at EFB row y in the strip below the frame (efb_height <= y < 528), read live.
+     std::uint32_t peek_strip(int x, int y, bool color);
+     // Stores width x height RGBA8 texels of texture from (x, y) into buffer as bytes, rows
+@@ -1524,7 +1546,7 @@ texels[uOffset+p.y*uSource.w+p.x]=packUnorm4x8(texelFetch(uImage,uSource.xy+p,0)
+         glBindSampler(0, 0);
+         glGenTextures(1, &copy_texture);
+         glBindTexture(GL_TEXTURE_2D, copy_texture);
+-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, efb_width, efb_height);
++        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, std::max(efb_width, render_width), std::max(efb_height, render_height));
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+@@ -1755,7 +1777,8 @@ void main(){
+             frame = {p.x, 0, p.width, efb_height - p.y};
+             strip = {p.x, efb_strip_height - below, p.width, below};
+         }
+-        const int mx = divisor - 1, my = 2 * divisor - 1;
++        const int mx = scale_num < scale_den ? scale_den - 1 : 1;
++        const int my = scale_num < scale_den ? 2 * scale_den - 1 : 2;
+         const auto widen = [&](RasterRect r) { return r.width && r.height ? RasterRect{r.x - mx, r.y - my, r.width + 2 * mx, r.height + 2 * my} : r; };
+         return {widen(frame), widen(strip)};
+     }
+@@ -1826,7 +1849,7 @@ void main(){
+     // By target count, and copy_mode for copies that convert (0: the texel as it is).
+     struct StripProgram { std::uint32_t mode = 0; unsigned count = 0; GLuint name = 0; GLint origins = -1; };
+     std::vector<StripProgram> strip_programs;
+-    bool strip_tile(const TextureCopy& p) const { return p.strip && blit_copy(p) && !p.half_scale && divisor == 1; }
++    bool strip_tile(const TextureCopy& p) const { return p.strip && blit_copy(p) && !p.half_scale && scale_num == scale_den; }
+     // Whether strip copy p reads what it would have read before the queued strip copies' clears,
+     // so that all of them can be copied first and cleared afterwards.
+     bool strip_run(const TextureCopy& p, std::uint64_t token, std::uint64_t bytes) const {
+@@ -1876,7 +1899,7 @@ void main(){
+     }
+     // Blits a rectangle of the bound EFB target, its rows from the bottom, to the bound draw framebuffer.
+     void blit_efb(const RasterRect& rectangle, int x0, int y0, int x1, int y1, GLenum filter) const {
+-        const auto r = divide_rect(rectangle, divisor);
++        const auto r = scale_rect(rectangle, scale_num, scale_den);
+         glBlitFramebuffer(r.x, r.y, r.x + r.width, r.y + r.height, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, filter);
+     }
+     // A copied texel after its copy format's encoding and decoding, for FORMAT, RGBA6 and LUMINANCE.
+@@ -1886,6 +1909,7 @@ int e6(int v){return (v<<2)|(v>>4);}
  vec4 decode(ivec4 c){
   int alpha=RGBA6!=0?c.a:255;const int f=FORMAT;ivec4 d;
   if(f==0){int v=((LUMINANCE!=0?(257*c.r+504*c.g+98*c.b+16000)/1000:c.r)>>4)*17;d=ivec4(v);}
@@ -964,6 +1254,140 @@ index d39f240..4114f82 100644
   else if(f==3||f==11||f==12){int i=f==12?c.g:c.r;d=ivec4(i,i,i,f==3?alpha:(f==11?c.g:c.b));}
   else if(f==1||f>=7){int v=f==7?alpha:(LUMINANCE!=0?(257*c.r+504*c.g+98*c.b+16000)/1000:(f==1?c.r:c[clamp(f-8,0,2)]));d=ivec4(v);}
   else if(f==4)d=ivec4(e5(c.r>>3),e6(c.g>>2),e5(c.b>>3),255);
+@@ -2316,26 +2340,28 @@ ivec4 pair(int x,int y){
+     }
+ };
+ 
+-void GlesRenderer::Impl::pack_efb(GLuint target, int x, int y, int width, int height, int scale, bool with_color,
+-                                  GLuint depth_texture, GLuint color_texture) {
++void GlesRenderer::Impl::pack_efb(GLuint target, int x, int y, int width, int height, int scale_num, int scale_den,
++                                  bool with_color, GLuint depth_texture, GLuint color_texture) {
+     if (!depth_read_program) {
+         GlesDrawPipeline p;
+         p.vertex="#version 310 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}";
+         p.fragment="#version 310 es\nprecision highp float;precision highp int;uniform highp sampler2D uDepth;uniform highp sampler2D uColor;"
+-            "uniform ivec4 uPosition;layout(location=0)out vec4 color;\n"
++            "uniform ivec4 uPosition;uniform ivec2 uScale;layout(location=0)out vec4 color;\n"
+             "void main(){ivec2 p=ivec2(gl_FragCoord.xy);"
+-            "if(p.x>=uPosition.w){color=texelFetch(uColor,uPosition.xy+ivec2(p.x-uPosition.w,p.y)*uPosition.z,0);return;}"
+-            "uint z=uint(roundEven(texelFetch(uDepth,uPosition.xy+p*uPosition.z,0).r*16777215.0));"
++            "if(p.x>=uPosition.w){color=texelFetch(uColor,uPosition.xy+(ivec2(p.x-uPosition.w,p.y)*uScale.x)/uScale.y,0);return;}"
++            "uint z=uint(roundEven(texelFetch(uDepth,uPosition.xy+(p*uScale.x)/uScale.y,0).r*16777215.0));"
+             "color=vec4(uvec4((z>>16u)&255u,(z>>8u)&255u,z&255u,255u))/255.0;}";
+         depth_read_program=link_internal(p);++gl_stats.shader_compiles;
+         glUseProgram(depth_read_program);
+         glUniform1i(glGetUniformLocation(depth_read_program,"uDepth"),0);
+         glUniform1i(glGetUniformLocation(depth_read_program,"uColor"),1);
+         depth_read_position=glGetUniformLocation(depth_read_program,"uPosition");
++        depth_read_scale=glGetUniformLocation(depth_read_program,"uScale");
+     }
+     fullscreen_state();glBindFramebuffer(GL_FRAMEBUFFER,target);
+     glViewport(0,0,with_color?2*width:width,height);glBindVertexArray(vao);glUseProgram(depth_read_program);
+-    glUniform4i(depth_read_position,x,y,scale,width);
++    glUniform4i(depth_read_position,x,y,0,width);
++    glUniform2i(depth_read_scale,scale_num,scale_den);
+     glActiveTexture(GL_TEXTURE1);glBindSampler(1,0);glBindTexture(GL_TEXTURE_2D,color_texture?color_texture:color);
+     glActiveTexture(GL_TEXTURE0);glBindSampler(0,0);glBindTexture(GL_TEXTURE_2D,depth_texture?depth_texture:depth);
+     glDrawArrays(GL_TRIANGLES,0,3);
+@@ -2355,15 +2381,22 @@ void GlesRenderer::Impl::read_depth(int x, int y, int width, int height, std::ui
+         return;
+     } else {
+         copy_surface();
+-        const int left = x / divisor, bottom = y / divisor;
+-        pack_efb(copy_framebuffer, left, bottom, (x + width - 1) / divisor - left + 1, (y + height - 1) / divisor - bottom + 1);
+-        x -= left * divisor; y -= bottom * divisor;
++        const int left = x * scale_num / scale_den, bottom = y * scale_num / scale_den;
++        const int columns = (x + width - 1) * scale_num / scale_den - left + 1;
++        const int rows = (y + height - 1) * scale_num / scale_den - bottom + 1;
++        pack_efb(copy_framebuffer, left, bottom, columns, rows);
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
++        glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
++        std::vector<std::uint8_t> rendered(std::size_t(columns) * rows * 4);
++        glReadPixels(0, 0, columns, rows, GL_RGBA, GL_UNSIGNED_BYTE, rendered.data());
++        for (int row = 0; row < height; ++row) for (int column = 0; column < width; ++column)
++            std::memcpy(pixels + (std::size_t(row) * width + column) * 4,
++                        &rendered[(std::size_t((y + row) * scale_num / scale_den - bottom) * columns +
++                                   (x + column) * scale_num / scale_den - left) * 4], 4);
++        glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
++        gl_check("native D24 pixel query");
++        return;
+     }
+-    glBindBuffer(GL_PIXEL_PACK_BUFFER,0);glPixelStorei(GL_PACK_ALIGNMENT,1);
+-    glPixelStorei(GL_PACK_ROW_LENGTH,0);glPixelStorei(GL_PACK_SKIP_ROWS,0);glPixelStorei(GL_PACK_SKIP_PIXELS,0);
+-    read_efb_pixels(x,y,width,height,pixels);
+-    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+-    gl_check("native D24 pixel query");
+ }
+ #if defined(STARLET_GX_TRACE)
+ GlesRenderer::GlesRenderer(GlesLimits limits) : impl_(std::make_unique<Impl>(limits)) {
+@@ -2432,7 +2465,7 @@ void GlesRenderer::begin_offscreen(int width, int height) {
+ int GlesRenderer::offscreen_top(int height) const { return impl_->efb_height - height; }
+ void GlesRenderer::Impl::begin_offscreen(int width, int height) {
+     auto& g = *this; g.require_ready();
+-    if (width < 0 || height < 0 || width > g.efb_width || height > g.efb_height || width % g.divisor || height % g.divisor)
++    if (width < 0 || height < 0 || width > g.efb_width || height > g.efb_height || width % g.scale_den || height % g.scale_den)
+         throw std::invalid_argument("invalid offscreen pass size");
+     if (!width || !height || g.limits.direct.shading != DirectShading::fast) { width = g.efb_width; height = g.efb_height; }
+     if (g.offscreen_open) throw std::logic_error("offscreen pass already open");
+@@ -2466,9 +2499,9 @@ void GlesRenderer::Impl::begin_offscreen_gl(int width, int height) {
+     }
+     if (!offscreen_color) {
+         glGenTextures(1, &offscreen_color); glBindTexture(GL_TEXTURE_2D, offscreen_color);
+-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width / divisor, height / divisor);
++        glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width * scale_num / scale_den, height * scale_num / scale_den);
+         glGenTextures(1, &offscreen_depth); glBindTexture(GL_TEXTURE_2D, offscreen_depth);
+-        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, width / divisor, height / divisor);
++        glTexStorage2D(GL_TEXTURE_2D, 1, GL_DEPTH_COMPONENT24, width * scale_num / scale_den, height * scale_num / scale_den);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+@@ -2719,7 +2752,7 @@ void GlesRenderer::Impl::clear_efb_now(const EfbClear& operation, bool waited) {
+         if (!replaces_color && !waited) g.reinterpret_format(operation.rgba6);
+         glBindFramebuffer(GL_FRAMEBUFFER,g.framebuffer);
+         g.open_pass = g.framebuffer;
+-        const auto scissor = [this](const RasterRect& area) { const auto v = divide_rect(area, divisor); glScissor(v.x,v.y,v.width,v.height); };
++        const auto scissor = [this](const RasterRect& area) { const auto v = scale_rect(area, scale_num, scale_den); glScissor(v.x,v.y,v.width,v.height); };
+         glViewport(0,0,render_width,render_height); scissor(r);
+         // Mali's r20p0 driver clears under a scissor test with a draw that loads the rest of the pass first.
+         if (whole) glDisable(GL_SCISSOR_TEST); else glEnable(GL_SCISSOR_TEST);
+@@ -2831,7 +2864,7 @@ void GlesRenderer::Impl::submit(const DrawPacket& packet,const GlesDrawPipeline&
+                 glUniform4f(program.sampler_lod[i].location,lod[0],lod[1],lod[2],lod[3]);
+         }
+         g.bind_textures(packet);
+-        const auto vp = divide_rect(p.raster.viewport, divisor), sc = divide_rect(p.raster.scissor, divisor);
++        const auto vp = scale_rect(p.raster.viewport, scale_num, scale_den), sc = scale_rect(p.raster.scissor, scale_num, scale_den);
+         glViewport(vp.x, vp.y, vp.width, vp.height); glEnable(GL_SCISSOR_TEST); glScissor(sc.x, sc.y, sc.width, sc.height);
+         glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glDisable(GL_DITHER);
+         glDisable(GL_STENCIL_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE);
+@@ -3494,7 +3527,7 @@ int GlesRenderer::Impl::snapshot(const EfbRegion& requested, int scale) {
+             }
+             // Callbacks read single pixels from the readback a frame later, when the pack
+             // has long retired, instead of waiting for it now.
+-            g.pack_efb(snapshot.framebuffer, 0, 0, g.efb_width / scale, g.efb_height / scale, scale / g.divisor, true);
++            g.pack_efb(snapshot.framebuffer, 0, 0, g.efb_width / scale, g.efb_height / scale, scale * g.scale_num, g.scale_den, true);
+             if (!snapshot.pack) {
+                 glGenBuffers(1, &snapshot.pack); glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshot.pack);
+                 glBufferData(GL_PIXEL_PACK_BUFFER, g.snapshot_bytes(scale), nullptr, GL_STREAM_READ);
+@@ -3817,7 +3850,9 @@ bool GlesRenderer::depth_readback_value(int handle, int x, int y, std::uint32_t&
+         return false;
+     const auto& d = g.depth_readbacks[std::size_t(handle)];
+     if (!d.ready()) return false;
+-    value = packed_depth(&d.pixels[(std::size_t((g.efb_height - 1 - y) / g.divisor) * g.render_width + x / g.divisor) * 4]);
++    const int px = x * g.scale_num / g.scale_den;
++    const int py = (g.efb_height - 1 - y) * g.scale_num / g.scale_den;
++    value = packed_depth(&d.pixels[(std::size_t(py) * g.render_width + px) * 4]);
+     return true;
+ }
+ void GlesRenderer::wait_depth_readback(int handle) {
+@@ -3894,7 +3929,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
+             try {
+                 settle_strip();
+                 copy_surface();
+-                pack_efb(copy_framebuffer, 0, 0, render_width, render_strip_height, 1, false, strip_depth, strip_color);
++                pack_efb(copy_framebuffer, 0, 0, render_width, render_strip_height, 1, 1, false, strip_depth, strip_color);
+                 glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                 glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+                 read_efb_pixels(0, 0, efb_width, efb_strip_height, live_strip_depth.data());
 diff --git a/engine/starlet/src/gx/indirect.cpp b/engine/starlet/src/gx/indirect.cpp
 index c61dc75..5ebebca 100644
 --- a/engine/starlet/src/gx/indirect.cpp

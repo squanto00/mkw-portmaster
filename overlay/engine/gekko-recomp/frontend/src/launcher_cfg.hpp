@@ -7,11 +7,12 @@ namespace gcrt {
 
 struct LauncherConfig {
     bool show_launcher = true;   // Show launcher menu on boot (hold L1 at boot to force open)
-    bool half_resolution = false; // true = 1/2 internal render resolution (render_divisor = 2)
+    int render_scale = 100;      // Internal EFB scale percent: 50 (0.5x), 100 (1x), 150 (1.5x), 200 (2x)
     int draw_rate = 0;           // 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS
     int efb_height = 480;        // 480 or 456
     int queued_tasks = 0;        // 0 = auto/default, 1..4
     bool show_fps = false;       // Show in-game FPS counter (toggle: Select+D-Down / F3)
+    bool copy_sync = false;      // Diagnostic: GCRT_COPY_SYNC=1 (CPU texture copies; forces EFB=528)
     bool ios_trace = false;      // GCRT_IOS_TRACE=1
     std::string target = "mkw";  // Reserved for "mkw" vs future "retro_rewind"
     std::string path = "launcher.cfg";

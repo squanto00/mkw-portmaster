@@ -21,6 +21,7 @@ struct LauncherOptions {
     std::string title;
     std::string disc_path;
     std::string disc_label;
+    std::string saves_dir;
     bool by_label = true;
     bool force_open = false;
     std::function<void(const char*)> logger;
