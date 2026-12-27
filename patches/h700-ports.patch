@@ -423,7 +423,7 @@ index 8b1d225..f1c60b8 100644
          }
          set_cpu_fifo_write(wptr | wrap);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..18ac95b 100644
+index 94daa7b..143e044 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 @@ -186,7 +186,21 @@ struct Sink final : sg::CommandSink {
@@ -449,7 +449,25 @@ index 94daa7b..18ac95b 100644
              static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
              static std::map<std::uint64_t, unsigned> seen;
              if (log_copies) copy_targets[destination] = plan.format;
-@@ -261,6 +275,9 @@ struct Backend final : GxBackend {
+@@ -194,6 +208,17 @@ struct Sink final : sg::CommandSink {
+                 log("gx: texture copy to %08x format %u depth %d half %d rect %d,%d %dx%d stride %zu clear %d filter %d,%d,%d\n",
+                     destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height, plan.stride,
+                     clear, plan.filter[0], plan.filter[1], plan.filter[2]);
++            static std::map<std::string, unsigned> sig_seen;
++            if (sig_seen.size() < 64) {
++                char sig[128];
++                std::snprintf(sig, sizeof sig, "fmt=%u d=%d half=%d rgba6=%d lum=%d rect=%d,%d,%dx%d stride=%zu clr=%d flt=%d,%d,%d",
++                              plan.format, int(plan.depth), int(plan.half_scale), int(plan.rgba6), int(plan.luminance),
++                              plan.x, plan.y, plan.width, plan.height, plan.stride, clear ? 1 : 0,
++                              plan.filter[0], plan.filter[1], plan.filter[2]);
++                if (!sig_seen[sig]++)
++                    log("gx: copy #%zu %s dst=%08x bp4f=%06x bp50=%06x bp41=%06x\n",
++                        sig_seen.size(), sig, destination, state.bp(0x4f), state.bp(0x50), state.bp(0x41));
++            }
+             if (renderer) renderer->texture_copy(plan, destination);
+         }
+     }
+@@ -261,6 +286,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
@@ -527,6 +545,30 @@ index 8c224cf..54c0845 100644
  inline bool indirect_coordinates(const IndirectSnapshot& snapshot) {
      for (const auto& s : snapshot.stages) if (indirect_coordinate(s)) return true;
      return false;
+diff --git a/engine/starlet/include/starlet/gx/raster.hpp b/engine/starlet/include/starlet/gx/raster.hpp
+index 5a5b9fd..8af2696 100644
+--- a/engine/starlet/include/starlet/gx/raster.hpp
++++ b/engine/starlet/include/starlet/gx/raster.hpp
+@@ -71,8 +71,8 @@ struct GlesRasterPlan {
+     std::uint8_t depth_compare = 7;
+     std::uint8_t source_factor = 0, destination_factor = 0;
+     std::uint8_t cull = 0; // BP encoding: back=1, front=2, both=3.
+-    // Fast domain only: reverse subtraction, RGBA6 alpha blending and alpha writes.
+-    bool subtract = false, blend_alpha = false, alpha_write = false;
++    // Fast domain only: reverse subtraction, GL_MAX for GX_LO_OR, RGBA6 alpha blending and alpha writes.
++    bool subtract = false, logic_max = false, blend_alpha = false, alpha_write = false;
+     // Fast domain only, constant alpha while blending: GX blends colour with the TEV alpha and
+     // writes the constant. Without a second fragment output, a source-alpha source factor is
+     // applied by the fragment stage (premultiply 1: a, 2: 1-a) and the source factor becomes one;
+@@ -103,7 +103,7 @@ inline bool operator==(const GlesRasterPlan& a, const GlesRasterPlan& b) {
+            a.color_write == b.color_write && a.depth_test == b.depth_test && a.depth_write == b.depth_write &&
+            a.early_depth == b.early_depth && a.depth_range == b.depth_range && a.depth_compare == b.depth_compare &&
+            a.source_factor == b.source_factor && a.destination_factor == b.destination_factor && a.cull == b.cull &&
+-           a.subtract == b.subtract && a.blend_alpha == b.blend_alpha && a.alpha_write == b.alpha_write &&
++           a.subtract == b.subtract && a.logic_max == b.logic_max && a.blend_alpha == b.blend_alpha && a.alpha_write == b.alpha_write &&
+            a.premultiply == b.premultiply && a.alpha_factors == b.alpha_factors && a.tev_alpha == b.tev_alpha && a.fog == b.fog;
+ }
+ struct GlesRasterResult {
 diff --git a/engine/starlet/src/gx/decoder.cpp b/engine/starlet/src/gx/decoder.cpp
 index 58ae1b8..639afca 100644
 --- a/engine/starlet/src/gx/decoder.cpp
@@ -743,6 +785,19 @@ index 58ae1b8..639afca 100644
          draw.vat = opcode & 7;
          draw.vertex_count = vertex_count;
          draw.layout = *layout;
+diff --git a/engine/starlet/src/gx/direct.cpp b/engine/starlet/src/gx/direct.cpp
+index d016c17..a9185c6 100644
+--- a/engine/starlet/src/gx/direct.cpp
++++ b/engine/starlet/src/gx/direct.cpp
+@@ -420,7 +420,7 @@ DrawStatus plan_direct_state(const State& state, const DirectProgram& program, T
+ 
+ bool batched_zero_alpha_exact(const DirectProgram& program, const DirectRasterState& s) {
+     const auto& r = s.raster;
+-    return program.fast && !program.constant_alpha && fast_alpha_test(program.tev) && r.blend && !r.subtract && !r.premultiply &&
++    return program.fast && !program.constant_alpha && fast_alpha_test(program.tev) && r.blend && !r.subtract && !r.logic_max && !r.premultiply &&
+            r.source_factor == 4 && (r.destination_factor == 1 || r.destination_factor == 5) && !(r.depth_test && r.depth_write) &&
+            !s.alpha_write;
+ }
 diff --git a/engine/starlet/src/gx/draw.cpp b/engine/starlet/src/gx/draw.cpp
 index 7301581..e16f3d1 100644
 --- a/engine/starlet/src/gx/draw.cpp
@@ -842,6 +897,55 @@ index 5426de9..b64b694 100644
          f << "        vec4 ras=" << (stage.raster == TevRaster::zero ? std::string("vec4(0.0)")
                                       : "gx_color" + std::to_string(code(stage.raster)) + "." + swizzle(stage.raster_swap)) << ";\n"
            << "        vec3 kc=" << konst(stage.color_konst, false) << ";\n"
+diff --git a/engine/starlet/src/gx/gles/direct.cpp b/engine/starlet/src/gx/gles/direct.cpp
+index 5013df0..50f9903 100644
+--- a/engine/starlet/src/gx/gles/direct.cpp
++++ b/engine/starlet/src/gx/gles/direct.cpp
+@@ -2534,7 +2534,7 @@ struct GlesDirect::Impl {
+             const auto& c = it->second;
+             const auto& p = c.plan;
+             const bool eight_wide = d.format == TextureFormat::i8 || d.format == TextureFormat::i4 ||
+-                                    d.format == TextureFormat::ci8 || d.format == TextureFormat::ci4;
++                                    d.format == TextureFormat::ia4 || d.format == TextureFormat::ci8 || d.format == TextureFormat::ci4;
+             const unsigned tile_width = eight_wide ? 8 : 4, tile_bytes = d.format == TextureFormat::rgba8 ? 64 : 32;
+             std::string why;
+             if (found.size() != 1) why += "several-copies ";
+@@ -2574,7 +2574,7 @@ struct GlesDirect::Impl {
+         if (found.size() == 1 && !older) {
+             const auto& c = found[0]->second;
+             const auto& p = c.plan;
+-            const unsigned tile_width = d.format == TextureFormat::i8 || d.format == TextureFormat::i4 ? 8 : 4, tile_bytes = d.format == TextureFormat::rgba8 ? 64 : 32;
++            const unsigned tile_width = d.format == TextureFormat::i8 || d.format == TextureFormat::i4 || d.format == TextureFormat::ia4 ? 8 : 4, tile_bytes = d.format == TextureFormat::rgba8 ? 64 : 32;
+             const unsigned width = p.destination_width(), height = p.destination_height();
+             // With the copy's stride, texel (x, y) of a lookup no larger than the copy is the copy's texel (x, y).
+             if (found[0]->first == d.address && levels == 1 && static_cast<unsigned>(d.format) == texture_copy_sample_format(p) &&
+@@ -2629,7 +2629,7 @@ struct GlesDirect::Impl {
+         unsigned tile_width = 4, tile_rows = 4, tile_bytes = 32;
+         switch (d.format) {
+         case TextureFormat::i4: tile_width = 8; tile_rows = 8; break;
+-        case TextureFormat::i8: tile_width = 8; break;
++        case TextureFormat::ia4: case TextureFormat::i8: tile_width = 8; break;
+         case TextureFormat::ia8: case TextureFormat::rgb565: case TextureFormat::rgb5a3: break;
+         case TextureFormat::rgba8: tile_bytes = 64; break;
+         default: return "format";
+@@ -4208,7 +4208,7 @@ struct GlesDirect::Impl {
+                                std::size_t stride, const DrawStateView& s) {
+         const auto& r = s.raster;
+         if (count != 4 || index_count != 6 || !r.strip || r.split || r.cull || !r.color_write || !s.alpha_write || r.alpha_factors ||
+-            (r.blend && (r.subtract || r.source_factor != 1 || r.destination_factor != 0)) || (r.depth_test && r.depth_compare != 7) ||
++            (r.blend && (r.subtract || r.logic_max || r.source_factor != 1 || r.destination_factor != 0)) || (r.depth_test && r.depth_compare != 7) ||
+             r.scissor.width <= 0 || r.scissor.height <= 0 || !state.xf(0x1026) || state.xf(0x1005))
+             return false;
+         float p[6];
+@@ -4883,7 +4883,7 @@ struct GlesDirect::Impl {
+         if (fresh || gl.color_mask != mask) { glColorMask(mask[0], mask[0], mask[0], mask[1]); gl.color_mask = mask; }
+         if (fresh || gl.blend != r.blend) { if (r.blend) glEnable(GL_BLEND); else glDisable(GL_BLEND); gl.blend = r.blend; }
+         if (r.blend) {
+-            const GLenum eq_rgb = r.subtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD;
++            const GLenum eq_rgb = r.logic_max ? GL_MAX : (r.subtract ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD);
+             const GLenum eq_alpha = r.alpha_factors ? GL_FUNC_ADD : eq_rgb;
+             if (!gl.blend_eq_valid || gl.blend_eq_rgb != eq_rgb || gl.blend_eq_alpha != eq_alpha) {
+                 glBlendEquationSeparate(eq_rgb, eq_alpha);
 diff --git a/engine/starlet/src/gx/gles/renderer.cpp b/engine/starlet/src/gx/gles/renderer.cpp
 index d39f240..4114f82 100644
 --- a/engine/starlet/src/gx/gles/renderer.cpp
@@ -881,6 +985,18 @@ index c61dc75..5ebebca 100644
          if (matrix) result->lookup_mask |= 1u << lookup;
      }
      for (unsigned i = 0; i < count; ++i) {
+diff --git a/engine/starlet/src/gx/raster.cpp b/engine/starlet/src/gx/raster.cpp
+index a0e94fe..994b163 100644
+--- a/engine/starlet/src/gx/raster.cpp
++++ b/engine/starlet/src/gx/raster.cpp
+@@ -226,6 +226,7 @@ GlesRasterResult plan_gles_raster_fast(const RasterSnapshot& r, GuardBand guard_
+         const auto logic = (r.color_mode >> 12) & 15;
+         if (logic == 0) { p.blend = true; p.source_factor = p.destination_factor = 0; }
+         else if (logic == 5) { p.color_write = false; p.alpha_write = false; }
++        else if (logic == 7) { p.blend = true; p.logic_max = true; p.source_factor = p.destination_factor = 1; }
+         else if (logic != 3) return reject("GX logic operation is not implemented");
+     }
+     if (p.blend && !rgba6 && (p.source_factor >= 6 || p.destination_factor >= 6))
 diff --git a/engine/starlet/src/gx/texture_copy.cpp b/engine/starlet/src/gx/texture_copy.cpp
 index 306559b..1186845 100644
 --- a/engine/starlet/src/gx/texture_copy.cpp

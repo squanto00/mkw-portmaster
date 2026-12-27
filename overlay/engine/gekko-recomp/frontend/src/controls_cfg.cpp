@@ -130,18 +130,24 @@ void apply_controls_derived(ControlsConfig& cfg) {
     m.main_stick = {starlet::host::StickResponse::Shape::axial, dz, false, 32768.f, false, 100};
     m.c_stick = m.main_stick;
 
-    if (cfg.l_analog == AnalogMode::full) m.trigger_left = {true, true};
-    else if (cfg.l_analog == AnalogMode::axis) m.trigger_left = {true, false};
-    else m.trigger_left = {true, true};
+    if (cfg.l_analog == AnalogMode::full) {
+        m.trigger_left = {false, true};
+    } else if (cfg.l_analog == AnalogMode::axis) {
+        m.trigger_left = {true, false};
+    } else {
+        const bool axis_l = (m.l & bit(Input::left_trigger)) != 0;
+        m.trigger_left = {axis_l, true};
+    }
 
     if (cfg.r_analog == AnalogMode::full) {
-        m.trigger_right = {true, true};
+        m.trigger_right = {false, true};
     } else if (cfg.r_analog == AnalogMode::axis) {
         m.trigger_right = {true, false};
     } else {
-        // Default keeps R2 analog-axis only, while any non-R2 bind also pulls analog R to 255.
+        // Default reads R2 axis only when R2 is bound to R, and pulls analog R to 255 for any non-R2 bind.
+        const bool axis_r = (m.r & bit(Input::right_trigger)) != 0;
         const bool non_axis_r = (m.r & ~bit(Input::right_trigger)) != 0;
-        m.trigger_right = {true, non_axis_r};
+        m.trigger_right = {axis_r, non_axis_r};
     }
 }
 
