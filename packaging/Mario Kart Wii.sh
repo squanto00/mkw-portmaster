@@ -46,7 +46,7 @@ if [ -s "$LOG" ]; then
   cp -f "$LOG" "$GAMEDIR/log.prev.txt" 2>/dev/null || true
 fi
 : > "$LOG"
-echo "=== Mario Kart Wii (RMCE01) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
+echo "=== Mario Kart Wii (USA/PAL/NTSC-J) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
 echo "GAMEDIR=$GAMEDIR CFW=${CFW_NAME:-unknown} DEVICE=${DEVICE_NAME:-unknown}" >> "$LOG"
 
 # Hold CPU/GPU at top non-overclocked frequencies during gameplay and restore on exit.
@@ -94,7 +94,7 @@ for gpu_dir in /sys/class/devfreq/fde60000.gpu /sys/class/devfreq/gpu /sys/class
   fi
 done
 
-# Locate the user's USA/NTSC-U RMCE01 disc image (.rvz or .wia).
+# Locate the user's USA (RMCE01), PAL (RMCP01), or NTSC-J (RMCJ01) disc image (.rvz or .wia).
 # Prefer baserom/, with fallback to the port root directory.
 DISC=""
 for dir in "$GAMEDIR/baserom" "$GAMEDIR"; do
@@ -114,7 +114,7 @@ for dir in "$GAMEDIR/baserom" "$GAMEDIR"; do
 done
 
 if [ -z "$DISC" ]; then
-  MSG="No Mario Kart Wii .rvz or .wia disc image found in $GAMEDIR/baserom. Convert your USA (RMCE01) ISO to RVZ (Zstandard) in Dolphin and copy it there as disc.rvz."
+  MSG="No Mario Kart Wii .rvz or .wia disc image found in $GAMEDIR/baserom. Convert your USA (RMCE01), PAL (RMCP01), or NTSC-J (RMCJ01) ISO to RVZ (Zstandard) in Dolphin and copy it there as disc.rvz."
   echo "$MSG" | tee -a "$LOG" >&2
   shopt -s nullglob nocaseglob
   bad=("$GAMEDIR/baserom"/*.iso "$GAMEDIR/baserom"/*.wbfs "$GAMEDIR/baserom"/*.gcz "$GAMEDIR/baserom"/*.ciso "$GAMEDIR"/*.iso "$GAMEDIR"/*.wbfs "$GAMEDIR"/*.gcz "$GAMEDIR"/*.ciso)
@@ -131,7 +131,7 @@ fi
 
 echo "Using disc image: $DISC" >> "$LOG"
 
-# Starlet defaults to USA/NTSC setting.txt (AREA=USA, VIDEO=NTSC), matching RMCE01.
+# Starlet configures setting.txt automatically from the disc's region (USA/RMCE01, EUR/RMCP01, JPN/RMCJ01).
 
 # MiniLoong Pocket 1 has 1 analog stick and Nintendo-labeled face buttons.
 export ANALOG_STICKS="${ANALOG_STICKS:-1}"

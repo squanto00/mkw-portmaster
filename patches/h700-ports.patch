@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..36192d4 100644
+index 29d7e49..19ccc1b 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -472,7 +472,7 @@ index 29d7e49..36192d4 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +1002,103 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1002,117 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -485,6 +485,20 @@ index 29d7e49..36192d4 100644
 +        lopts.title = game.title ? game.title : "Port";
 +        lopts.disc_path = disc;
 +        lopts.disc_label = game.disc_name ? game.disc_name : "";
++        try {
++            auto image = starlet::disc::open_disc_image(disc);
++            starlet::disc::GameVolume volume(*image);
++            const auto hdr = volume.boot();
++            const std::string gid(reinterpret_cast<const char*>(hdr.data()), 6);
++            if (gid.size() == 6) {
++                if (gid[3] == 'E') lopts.disc_label = "USA / " + gid;
++                else if (gid[3] == 'P') lopts.disc_label = "PAL / " + gid;
++                else if (gid[3] == 'J') lopts.disc_label = "JPN / " + gid;
++                else lopts.disc_label = gid;
++            }
++        } catch (const std::exception&) {
++            // Leave fallback disc_label untouched if the image cannot be opened yet.
++        }
 +        lopts.saves_dir = saves;
 +        lopts.cache_dir = cache;
 +        lopts.version = read_port_version();
@@ -576,7 +590,7 @@ index 29d7e49..36192d4 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +1117,24 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +1131,24 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -603,7 +617,7 @@ index 29d7e49..36192d4 100644
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -790,6 +1142,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -790,6 +1156,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      limits.direct.program_cache = cache;
      // Brawl draws with over 256 programs in one match; a program dropped too early comes back a few frames late.
      limits.direct.programs = 1024;
@@ -611,7 +625,7 @@ index 29d7e49..36192d4 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1150,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1164,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -631,7 +645,7 @@ index 29d7e49..36192d4 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1183,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1197,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -648,7 +662,7 @@ index 29d7e49..36192d4 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1303,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1317,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -1854,7 +1868,7 @@ index b65fac8..6383d87 100644
  target_include_directories(starlet_ios PUBLIC "${PROJECT_SOURCE_DIR}/include")
  target_compile_features(starlet_ios PUBLIC cxx_std_17)
 diff --git a/engine/starlet/src/ios/fs.cpp b/engine/starlet/src/ios/fs.cpp
-index 75b67f7..70e7e30 100644
+index 75b67f7..84cf8dc 100644
 --- a/engine/starlet/src/ios/fs.cpp
 +++ b/engine/starlet/src/ios/fs.cpp
 @@ -6,14 +6,18 @@
@@ -2118,10 +2132,84 @@ index 75b67f7..70e7e30 100644
              put32(r.io[0], clusters);
              put32(r.io[1], inodes);
              return done(kOk);
-@@ -445,10 +557,152 @@ void ensure_file(const std::string& nand, const std::vector<std::uint8_t>& conte
+@@ -361,10 +473,11 @@ std::vector<std::uint8_t> paired_remotes() {
+     return d;
+ }
+ 
+-std::vector<std::uint8_t> sysconf() {
++std::vector<std::uint8_t> sysconf(char region) {
++    const std::uint8_t default_lng = (region == 'J') ? 0 : 1; // 0 = Japanese, 1 = English
+     const std::vector<ConfItem> items = {
+         {"IPL.AR", 3, {0}},              // 4:3
+-        {"IPL.LNG", 3, {1}},             // English
++        {"IPL.LNG", 3, {default_lng}},
+         {"IPL.SADR", 1, std::vector<std::uint8_t>(0x1007)},
+         {"IPL.PGS", 3, {0}},
+         {"IPL.E60", 3, {1}},
+@@ -421,13 +534,35 @@ std::vector<std::uint8_t> sysconf() {
+ }
+ 
+ // /title/00000001/00000002/data/setting.txt: plain text under a rolling XOR key.
+-std::vector<std::uint8_t> setting_txt() {
+-    const char text[] = "AREA=USA\r\nMODEL=RVL-001(USA)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LU\r\nSERNO=000000000\r\n"
+-                        "VIDEO=NTSC\r\nGAME=US\r\n";
++const char* region_setting_text(char region) {
++    switch (region) {
++    case 'P':
++        return "AREA=EUR\r\nMODEL=RVL-001(EUR)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LEH\r\nSERNO=000000000\r\n"
++               "VIDEO=PAL\r\nGAME=EU\r\n";
++    case 'J':
++        return "AREA=JPN\r\nMODEL=RVL-001(JPN)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LJ\r\nSERNO=000000000\r\n"
++               "VIDEO=NTSC\r\nGAME=JP\r\n";
++    default:
++        return "AREA=USA\r\nMODEL=RVL-001(USA)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LU\r\nSERNO=000000000\r\n"
++               "VIDEO=NTSC\r\nGAME=US\r\n";
++    }
++}
++
++const char* region_label(char region) {
++    switch (region) {
++    case 'P': return "EUR/PAL";
++    case 'J': return "JPN/NTSC-J";
++    default:  return "USA/NTSC-U";
++    }
++}
++
++std::vector<std::uint8_t> setting_txt(char region) {
++    const char* text = region_setting_text(region);
++    const std::size_t len = std::strlen(text);
+     std::vector<std::uint8_t> f(0x100);
+     std::uint32_t key = 0x73B5DBFA;
+     for (std::size_t i = 0; i < f.size(); ++i) {
+-        const std::uint8_t c = i < sizeof text - 1 ? static_cast<std::uint8_t>(text[i]) : 0;
++        const std::uint8_t c = i < len ? static_cast<std::uint8_t>(text[i]) : 0;
+         f[i] = c ^ static_cast<std::uint8_t>(key);
+         key = key << 1 | key >> 31;
+     }
+@@ -445,10 +580,172 @@ void ensure_file(const std::string& nand, const std::vector<std::uint8_t>& conte
      }
  }
  
++void ensure_setting_txt(char region) {
++    const std::string path = host_path("/title/00000001/00000002/data/setting.txt");
++    const auto expected = setting_txt(region);
++    std::vector<std::uint8_t> existing(expected.size());
++    bool matches = false;
++    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
++        const std::size_t n = std::fread(existing.data(), 1, existing.size(), f);
++        const int extra = std::fgetc(f);
++        std::fclose(f);
++        matches = (n == expected.size() && extra == EOF && existing == expected);
++    }
++    if (matches) return;
++    make_dirs(path.substr(0, path.rfind('/')));
++    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
++        std::fwrite(expected.data(), 1, expected.size(), f);
++        std::fclose(f);
++        log("IOS: setting.txt configured for %s\n", region_label(region));
++    }
++}
++
 +std::uint32_t u32_be(const std::uint8_t* p) {
 +    return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) | (std::uint32_t(p[2]) << 8) | p[3];
 +}
@@ -2271,10 +2359,12 @@ index 75b67f7..70e7e30 100644
      char id[9];
      std::snprintf(id, sizeof id, "%08x", static_cast<unsigned>(title().id >> 32));
      title_hi = id;
-@@ -459,8 +713,20 @@ void add_fs(const std::string& nand) {
+@@ -459,8 +756,21 @@ void add_fs(const std::string& nand) {
          throw std::runtime_error("the NAND folder " + root + " does not exist");
      if (!make_dirs(root + "/data") || !make_dirs(root + "/tmp") || !make_dirs(root + "/sys"))
          throw std::runtime_error("cannot create folders in the NAND folder " + root);
+-    ensure_file("/shared2/sys/SYSCONF", sysconf());
+-    ensure_file("/title/00000001/00000002/data/setting.txt", setting_txt());
 +    // Standard Wii NAND skeleton directories queried by SDK NANDCheck via ISFS_GetUsage.
 +    for (const char* dir : {"/import", "/meta", "/shared1", "/ticket",
 +                            "/title/00010000", "/title/00010001", "/title/00010002",
@@ -2285,8 +2375,9 @@ index 75b67f7..70e7e30 100644
 +    const std::string content_dir = "/title/" + title_hi + "/" + title_lo + "/content";
 +    if (!make_dirs(root + content_dir))
 +        log("IOS: failed creating NAND dir %s (errno %d)\n", content_dir.c_str(), errno);
-     ensure_file("/shared2/sys/SYSCONF", sysconf());
-     ensure_file("/title/00000001/00000002/data/setting.txt", setting_txt());
++    const char region = static_cast<char>(title().id & 0xFFu);
++    ensure_file("/shared2/sys/SYSCONF", sysconf(region));
++    ensure_setting_txt(region);
 +    seed_wc24_bootstrap();
 +    seed_facelib_resource();
      add_service("/dev/fs", &fs_service);

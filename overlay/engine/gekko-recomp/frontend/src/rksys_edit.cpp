@@ -309,6 +309,8 @@ std::string find_rksys_path(const std::string& saves_dir) {
     if (file_exists(usa)) return usa;
     const std::string pal = saves_dir + "/nand/title/00010004/524d4350/data/rksys.dat";
     if (file_exists(pal)) return pal;
+    const std::string jpn = saves_dir + "/nand/title/00010004/524d434a/data/rksys.dat";
+    if (file_exists(jpn)) return jpn;
     return starlet_path;
 }
 

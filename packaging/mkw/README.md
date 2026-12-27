@@ -1,10 +1,10 @@
-# Mario Kart Wii (USA `RMCE01`) — Experimental PortMaster Build (MiniLoong Pocket 1 / dArkOS)
+# Mario Kart Wii (`RMCE01` / `RMCP01` / `RMCJ01`) — Experimental PortMaster Build (MiniLoong Pocket 1 / dArkOS)
 
 This is an **experimental**, community-built native AArch64 PortMaster package targeting the **MiniLoong Pocket 1** (Rockchip RK3566, Cortex-A55, Mali-G52, 1 GB RAM) running **dArkOS**.
 
 It combines:
 - **`gekko-recomp`** (from `Producdevity` / `kirklandsig/h700-ports`): translates your disc's PowerPC `main.dol` and `StaticR.rel` straight to AArch64 machine code on first launch (no emulator/JIT at runtime, no 20 GB PC build).
-- **`Starlet`** (OpenGL ES 3.1 + `starlet::ios` + `starlet::dsp` `ax_wii`): lightweight Mali-friendly graphics/audio/IOS layer designed for ~1 GB RAM handhelds. Its default `setting.txt` is already `AREA=USA / VIDEO=NTSC`, matching `RMCE01`.
+- **`Starlet`** (OpenGL ES 3.1 + `starlet::ios` + `starlet::dsp` `ax_wii`): lightweight Mali-friendly graphics/audio/IOS layer designed for ~1 GB RAM handhelds. Automatically writes `setting.txt` and default `SYSCONF` language to match `RMCE01` (USA), `RMCP01` (PAL), or `RMCJ01` (NTSC-J).
 - **`WiiCompiled` (`patchzyy/Wiicompiled`) reference integration**: offline IOS device behavior (`/dev/sha`, `/dev/net/kd/time`, `/dev/net/kd/request`, `/dev/net/ncd/manage`) and `RMCE01` layout metadata.
 
 **No copyrighted Nintendo code, game assets, or disc images are included.** Online play (Nintendo WFC / Retro WFC) is **not** implemented; `/dev/net/ncd/manage` reports offline/disconnected.
@@ -13,11 +13,11 @@ It combines:
 
 ## Status / Honest Expectations (including Retro Rewind)
 
-This build was **cross-compiled without a physical MiniLoong Pocket 1 or disc image**, so it is an **early test build**:
-- It currently targets **vanilla USA `RMCE01` offline**. **Retro Rewind** needs extra support for `Code.pul` (Kamek/Pulsar runtime code) + Riivolution overlays — and if you test an image patched with `Retro-Rewind-Team/iso-patcher` (`create-rr-usa.sh`), it may stop at an untranslated `Code.pul` address in `log.txt`.
-- First launch takes ~30–120 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/`.
-- Performance on RK3566 (4× Cortex-A55 @ 1.8 GHz, Mali-G52, 1 GB RAM) is **unmeasured** — try `MKW_DRAW_RATE=30` in `mkw.env` if frame pacing is uneven.
-- If you previously launched the earlier PAL zip, delete `ports/mkw/saves/` before booting `RMCE01` so Starlet creates a fresh USA/NTSC `setting.txt`.
+Verified on **MiniLoong Pocket 1** (`RMCE01` USA): boots, creates saves/licenses, and runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot; `59.9 fps` menus and `37.0–39.0 fps` steady with warm shader cache).
+- **Regions:** Supports **USA (`RMCE01`)**, **PAL (`RMCP01`)**, and **NTSC-J (`RMCJ01`)** via auto-discovery + automatic `setting.txt` configuration. Only `RMCE01` has been hardware-tested so far.
+- **Retro Rewind** needs extra support for `Code.pul` (Kamek/Pulsar runtime code) + Riivolution overlays — not implemented yet.
+- First launch takes ~25–60 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/`.
+- Try **Frame Rate Cap = `30 FPS`** in Settings (or `MKW_DRAW_RATE=30` in `mkw.env`) if frame pacing is uneven.
 
 ---
 
@@ -26,7 +26,7 @@ This build was **cross-compiled without a physical MiniLoong Pocket 1 or disc im
 1. Copy **both** `Mario Kart Wii.sh` and the `mkw/` folder into your PortMaster ports directory:
    - Single SD card: `/roms/ports/`
    - Second SD card (if used): `/roms2/ports/`
-2. Convert your legally dumped **USA (`RMCE01`, NTSC-U) Mario Kart Wii `.iso`** to **`.rvz` with Zstandard compression**:
+2. Convert your legally dumped **USA (`RMCE01`), PAL (`RMCP01`), or NTSC-J (`RMCJ01`) Mario Kart Wii `.iso`** to **`.rvz` with Zstandard compression**:
    - In [Dolphin](https://dolphin-emu.org/): right-click the game → **Convert File** → Format: **RVZ**, Compression: **Zstandard**.
    - *(Plain `.iso`, `.wbfs`, `.gcz`, `.ciso`, and `.nkit` images are NOT supported by `starlet::disc`.)*
 3. Copy the `.rvz` file into `ports/mkw/baserom/` as **`disc.rvz`** (any `.rvz`/`.wia` filename in `ports/mkw/baserom/` works).

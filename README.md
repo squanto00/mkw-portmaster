@@ -1,20 +1,21 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta (`v0.1.0-beta.14`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs Grand Prix (`59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with zero `unready` skips in `v0.1.0-beta.13` warm-cache testing; kart thumbnails loaded and **Exit to Launcher** verified on hardware). `v0.1.0-beta.14` moves **Exit to Launcher** to the last row of the in-game overlay, adds lowercase (`abc`/`ABC`) OSK input, syncs license renames into Starlet's `saves/nand/menu/FaceLib/RFL_DB.dat`, adds a **Prebuild Shaders** launcher action plus **Shader Mode** (`BACKGROUND` / `SYNC (NO SKIP)`), and adds an in-place **Check Updates** GitHub Releases updater (SHA-256 verified, preserves user data).
+> **Status: Beta (`v0.1.0-beta.15`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, and runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with zero `unready` shader skips in `v0.1.0-beta.13` warm-cache testing; kart thumbnails loaded and **Exit to Launcher** verified on hardware). `v0.1.0-beta.15` adds automatic **PAL (`RMCP01`)** and **NTSC-J (`RMCJ01`)** disc region support (auto-configures `setting.txt`, fresh `SYSCONF` language, and Launcher region badge — only USA `RMCE01` is hardware-tested so far) and serves as an in-place **Check Updates** test from `v0.1.0-beta.14`.
 
-A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `RMCE01`)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
+A native Linux AArch64 PortMaster package for **Mario Kart Wii (`RMCE01` USA, `RMCP01` PAL, `RMCJ01` NTSC-J)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
-> **Legal notice:** This repository and its releases contain **no Nintendo code, game assets, keys, BIOS dumps, or disc images**. You must supply your own legally dumped copy of Mario Kart Wii (`RMCE01`), converted to `.rvz` (Zstandard) in Dolphin.
+> **Legal notice:** This repository and its releases contain **no Nintendo code, game assets, keys, BIOS dumps, or disc images**. You must supply your own legally dumped copy of Mario Kart Wii (`RMCE01`, `RMCP01`, or `RMCJ01`), converted to `.rvz` (Zstandard) in Dolphin.
 
 ---
 
 ## Features
 
 - **Native AArch64 static/ahead-of-time recompilation** — translates your disc's `main.dol` (9,302 functions in ~9 s, ~74 MiB peak RSS on RK3566) and `StaticR.rel` (17,007 functions in ~12 s) directly on first launch and caches them in `ports/mkw/cache/`. No emulator or JIT at runtime.
+- **Multi-region disc support (`USA RMCE01`, `PAL RMCP01`, `NTSC-J RMCJ01`)** — automatically reads the disc ID, updates `setting.txt` (`AREA`, `MODEL`, `CODE`, `VIDEO`, `GAME`) to match, sets fresh `SYSCONF` language (`IPL.LNG=0` for JPN, `1` for USA/EUR), and displays the detected region on the Launcher Play badge. *(Only `RMCE01` has been hardware-tested so far; `RMCP01` and `RMCJ01` are ready for community testing.)*
 - **Lightweight OpenGL ES 3.1 renderer (`Starlet`)** — tailored for Mali-G52 and 1 GB RAM handhelds (`960×720` native on MiniLoong Pocket 1, `AX (Wii)` ALSA audio at 32 kHz).
 - **Offline Wii IOS services** — `/dev/sha` (RFC 3174 SHA-1), `/dev/net/kd/time`, `/dev/net/kd/request`, `/dev/net/ncd/manage` (reports offline cleanly), Wii NAND skeleton directory creation, automatic `RFL_Res.dat` seeding from your disc's `/contents/RFLRes01.arc`, and Dolphin's default `shared2/wc24` bootstrap tree.
 - **Built-in fullscreen Handheld Launcher** (opens before booting the game):
-  - **Play Mario Kart Wii** (`USA / RMCE01`)
+  - **Play Mario Kart Wii** (displays detected `USA / RMCE01`, `PAL / RMCP01`, or `JPN / RMCJ01`)
   - **Retro Rewind** (`COMING SOON` placeholder — planned!)
   - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-Pad as Stick`, adjust stick deadzone & analog trigger modes
   - **Licenses** — rename occupied Mario Kart Wii save slots in `saves/nand/data/rksys.dat` with an uppercase/lowercase (`abc`/`ABC`) on-screen keyboard and automatic `saves/nand/menu/FaceLib/RFL_DB.dat` Mii name sync (creates a minimal valid database and regular Mii entry if missing or linked to a Guest Mii; magic/CRC validated, one-time `.bak` backups, atomic writes)
@@ -32,7 +33,7 @@ A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `R
 1. Download `mkw.zip` from [**Releases**](https://github.com/squanto00/mkw-portmaster/releases) and extract **both** `Mario Kart Wii.sh` and `mkw/` into your ports folder:
    - Single SD card: `/roms/ports/`
    - Second SD card: `/roms2/ports/`
-2. Convert your legally dumped **USA (`RMCE01`, NTSC-U) Mario Kart Wii `.iso`** to **`.rvz` (Zstandard)** in [Dolphin](https://dolphin-emu.org/):
+2. Convert your legally dumped **USA (`RMCE01`), PAL (`RMCP01`), or NTSC-J (`RMCJ01`) Mario Kart Wii `.iso`** to **`.rvz` (Zstandard)** in [Dolphin](https://dolphin-emu.org/):
    - Right-click the game → **Convert File** → Format: **RVZ**, Compression: **Zstandard**.
    - *(Plain `.iso`, `.wbfs`, `.gcz`, `.ciso`, and `.nkit` files are not supported by `starlet::disc`.)*
 3. Copy the `.rvz` into `ports/mkw/baserom/` as `disc.rvz` *(any `.rvz` or `.wia` filename in `baserom/` is detected)*.
@@ -71,7 +72,7 @@ First launch takes ~25–60 s while `main.dol` and `StaticR.rel` translate into 
 
 | Device | SoC / GPU / RAM | CFW | Status |
 | --- | --- | --- | --- |
-| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, 59.9 fps menus; race FPS & visual bug diagnostics in progress |
+| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, verifiable Grand Prix race (`36.0 fps` screenshot; `37.0–39.0 fps` steady warm cache, `59.9 fps` menus); `RMCE01` tested (`RMCP01`/`RMCJ01` pending test) |
 
 Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX, muOS) may also work with minor launcher adjustments — reports and PRs are welcome!
 
@@ -90,7 +91,7 @@ Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX,
 - [ ] Collect & optimize in-race RK3566/Mali-G52 performance metrics (and revisit `1.5x` / `2x` scaling afterward)
 - [ ] **Retro Rewind** support (`Code.pul` static translation at `0x80394F60` / `0x81800000` + `RetroRewind6.xml` Riivolution overlays)
 - [ ] Optional **Retro WFC** online support (`/dev/net/ip/top` + `/dev/net/ssl`) if race pacing holds steady 60 fps
-- [ ] Optional PAL (`RMCP01`) / NTSC-J (`RMCJ01`) region selector in the Launcher
+- [x] Automatic PAL (`RMCP01`) and NTSC-J (`RMCJ01`) region support in `setting.txt`, `SYSCONF`, and Launcher badge *(hardware verification pending)*
 
 ---
 

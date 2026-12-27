@@ -814,8 +814,9 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "INPUT TEST",
                     "QUIT",
                 };
+                std::string play_badge = opts.disc_label.empty() ? "USA / PAL / JPN" : upper_trunc(opts.disc_label, 18);
                 const char* badges[kHomeCount] = {
-                    "USA / RMCE01",
+                    play_badge.c_str(),
                     "COMING SOON",
                     "REMAP BUTTONS",
                     "RENAME + MII DB",
