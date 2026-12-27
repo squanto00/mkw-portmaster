@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..12d3210 100644
+index 29d7e49..36192d4 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -312,7 +312,99 @@ index 29d7e49..12d3210 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -706,6 +849,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -568,21 +711,69 @@ void draw_progress(SDL_Window* window, double fraction) {
+     SDL_GL_SwapWindow(window);
+ }
+ 
+-// The program list shipped beside the executable (the port folder), or empty.
+-std::string shipped_program_list() {
++// The directory containing the running executable (ends with '/'), or empty.
++std::string exe_dir() {
+     char path[4096];
+     const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
+     if (size <= 0) return {};
+     const std::string exe(path, static_cast<std::size_t>(size));
+-    const std::string list = exe.substr(0, exe.rfind('/') + 1) + "programs.list";
++    const std::size_t slash = exe.rfind('/');
++    return slash == std::string::npos ? std::string() : exe.substr(0, slash + 1);
++}
++
++// The program list shipped beside the executable (the port folder), or empty.
++std::string shipped_program_list() {
++    const std::string dir = exe_dir();
++    if (dir.empty()) return {};
++    const std::string list = dir + "programs.list";
+     return access(list.c_str(), R_OK) == 0 ? list : std::string();
+ }
+ 
++std::string read_port_version() {
++    const std::string dir = exe_dir();
++    if (dir.empty()) return {};
++    FILE* f = std::fopen((dir + "version.txt").c_str(), "rb");
++    if (!f) return {};
++    char buf[64] = {};
++    const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
++    std::fclose(f);
++    std::string s(buf, n);
++    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
++    return s;
++}
++
++std::size_t count_listed_shaders(const std::string& cache_dir) {
++    std::set<std::string> unique;
++    auto scan = [&](const std::string& path) {
++        if (path.empty()) return;
++        FILE* f = std::fopen(path.c_str(), "rb");
++        if (!f) return;
++        char line[1024];
++        while (std::fgets(line, sizeof line, f)) {
++            std::string s(line);
++            while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
++            if (s.empty() || s[0] == '#') continue;
++            unique.insert(std::move(s));
++        }
++        std::fclose(f);
++    };
++    scan(cache_dir + "/programs.list");
++    scan(shipped_program_list());
++    return unique.size();
++}
++
++void write_launcher_status(const std::string& msg) {
++    FILE* f = std::fopen(".launcher_status.txt", "wb");
++    if (!f) return;
++    std::fwrite(msg.data(), 1, msg.size(), f);
++    std::fclose(f);
++}
++
+ // Builds the listed programs the cache lacks before the game starts, behind a progress
+ // bar (first launch, new lists, driver updates): beside the running game a Mali link
+ // stalls the GL thread, and draws of programs not built yet are skipped. Programs
+ // missing from every list then build in the background.
+-void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
++void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window, std::string* summary_out = nullptr) {
+     auto s = renderer.program_builder();
+     while (s.running && !s.planned) {
+         SDL_Delay(10);
+@@ -596,7 +787,16 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+             draw_progress(window, double(s.finished) / double(s.to_build));
+             SDL_Delay(30);
+         }
+-        log("Prepared %zu shaders in %.1f s (%zu failed)\n", s.built + s.internal_built, (now_ns() - start) / 1e9, s.failed);
++        const double secs = (now_ns() - start) / 1e9;
++        const std::size_t done = s.built + s.internal_built;
++        log("Prepared %zu shaders in %.1f s (%zu failed)\n", done, secs, s.failed);
++        if (summary_out) {
++            char buf[96];
++            std::snprintf(buf, sizeof buf, "PREBUILT %zu SHADERS IN %.1FS (%zu FAILED)", done, secs, s.failed);
++            *summary_out = buf;
++        }
++    } else if (summary_out) {
++        *summary_out = "ALL LISTED SHADERS ALREADY CACHED";
+     }
+     renderer.build_programs_in_background();
+ }
+@@ -706,6 +906,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -323,7 +415,7 @@ index 29d7e49..12d3210 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +862,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +919,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -333,7 +425,7 @@ index 29d7e49..12d3210 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +882,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +939,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -341,7 +433,7 @@ index 29d7e49..12d3210 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +893,37 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +950,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -365,11 +457,12 @@ index 29d7e49..12d3210 100644
 +        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
 +        std::string lwarn;
 +        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
-+            log("Launcher: loaded %s (show=%s, draw_rate=%d, scale=%d%%, efb=%d, queue=%d, fps=%s, copy_sync=%s, copy_diag=%s, ios_trace=%s)\n",
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, scale=%d%%, efb=%d, queue=%d, fps=%s, shader_sync=%s, copy_sync=%s, copy_diag=%s, ios_trace=%s)\n",
 +                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
 +                launcher_cfg.draw_rate, launcher_cfg.render_scale,
 +                launcher_cfg.efb_height, launcher_cfg.queued_tasks,
 +                launcher_cfg.show_fps ? "on" : "off",
++                launcher_cfg.shader_sync ? "on" : "off",
 +                launcher_cfg.copy_sync ? "on" : "off",
 +                launcher_cfg.copy_diag ? "on" : "off",
 +                launcher_cfg.ios_trace ? "on" : "off");
@@ -379,7 +472,7 @@ index 29d7e49..12d3210 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +944,55 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1002,103 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -393,11 +486,54 @@ index 29d7e49..12d3210 100644
 +        lopts.disc_path = disc;
 +        lopts.disc_label = game.disc_name ? game.disc_name : "";
 +        lopts.saves_dir = saves;
++        lopts.cache_dir = cache;
++        lopts.version = read_port_version();
++        lopts.listed_shaders = count_listed_shaders(cache);
 +        lopts.by_label = by_label;
 +        lopts.force_open = force_launcher;
 +        lopts.logger = [](const char* msg) { log("%s", msg); };
-+        if (run_launcher(display.window, *pads.controllers, lopts, launcher_cfg, pads.cfg) == LauncherResult::quit) {
++        const LauncherResult lres = run_launcher(display.window, *pads.controllers, lopts, launcher_cfg, pads.cfg);
++        if (lres == LauncherResult::quit) {
 +            return 0;
++        }
++        if (lres == LauncherResult::update) {
++            log("Launcher: exiting with code 43 to run updater\n");
++            return 43;
++        }
++        if (lres == LauncherResult::prebuild) {
++            const std::size_t listed = count_listed_shaders(cache);
++            if (listed == 0) {
++                write_launcher_status("NO SHADERS LISTED YET (PLAY TO COLLECT)");
++                log("Prebuild: 0 shaders listed; returning to launcher\n");
++                return 42;
++            }
++            sg::GlesLimits pre_limits;
++            pre_limits.efb.height = launcher_cfg.efb_height;
++            pre_limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
++            if (pre_limits.direct.shading == sg::DirectShading::fast) {
++                switch (launcher_cfg.render_scale) {
++                case 50:  pre_limits.render_scale_num = 1; pre_limits.render_scale_den = 2; pre_limits.render_divisor = 2; break;
++                case 150: pre_limits.render_scale_num = 3; pre_limits.render_scale_den = 2; pre_limits.render_divisor = 1; break;
++                case 200: pre_limits.render_scale_num = 2; pre_limits.render_scale_den = 1; pre_limits.render_divisor = 1; break;
++                default:  pre_limits.render_scale_num = 1; pre_limits.render_scale_den = 1; pre_limits.render_divisor = 1; break;
++                }
++            }
++            pre_limits.direct.stamp_resident_copies = true;
++            pre_limits.direct.snapshot_scale = 1;
++            pre_limits.direct.program_cache = cache;
++            pre_limits.direct.programs = 1024;
++            pre_limits.direct.background_programs = true;
++            pre_limits.direct.program_lists = {cache + "/programs.list"};
++            if (const std::string shipped = shipped_program_list(); !shipped.empty())
++                pre_limits.direct.program_lists.push_back(shipped);
++            std::string summary;
++            {
++                sg::GlesRenderer pre_renderer(pre_limits);
++                prepare_programs(pre_renderer, display.window, &summary);
++            }
++            write_launcher_status(summary);
++            log("Prebuild: %s; returning to launcher\n", summary.c_str());
++            return 42;
 +        }
 +    }
 +    pads.remap.init(pads.cfg, by_label, open_remap, [](const char* msg) { log("%s", msg); });
@@ -427,6 +563,11 @@ index 29d7e49..12d3210 100644
 +    }
 +    if (!env_set("GCRT_IOS_TRACE") && launcher_cfg.ios_trace)
 +        setenv("GCRT_IOS_TRACE", "1", 1);
++    const bool shader_sync_active = [&] {
++        if (const char* v = std::getenv("GCRT_SHADER_SYNC"); v && *v)
++            return std::strcmp(v, "0") != 0;
++        return launcher_cfg.shader_sync;
++    }();
 +    if (const char* v = std::getenv("MKW_SHOW_FPS"); v && *v)
 +        show_fps.store(std::atoi(v) != 0, std::memory_order_relaxed);
 +    else
@@ -435,7 +576,7 @@ index 29d7e49..12d3210 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +1011,23 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +1117,24 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -452,16 +593,25 @@ index 29d7e49..12d3210 100644
 +        default:  limits.render_scale_num = 1; limits.render_scale_den = 1; limits.render_divisor = 1; break;
 +        }
 +    }
-+    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu%s)\n",
++    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu, shaders %s%s)\n",
 +        640 * limits.render_scale_num / limits.render_scale_den,
 +        efb_height * limits.render_scale_num / limits.render_scale_den,
 +        limits.render_scale_num, limits.render_scale_den,
 +        draw_rate, limits.queued_tasks,
++        shader_sync_active ? "sync" : "bg",
 +        copy_sync_active ? ", copy_sync" : "");
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -797,11 +1042,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -790,6 +1142,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     limits.direct.program_cache = cache;
+     // Brawl draws with over 256 programs in one match; a program dropped too early comes back a few frames late.
+     limits.direct.programs = 1024;
++    limits.direct.background_programs = !shader_sync_active;
+     limits.direct.program_lists = {cache + "/programs.list"};
+     // The port's list of the game's programs, prebuilt at first launch.
+     if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
+@@ -797,11 +1150,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -481,7 +631,7 @@ index 29d7e49..12d3210 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1075,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1183,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -498,7 +648,7 @@ index 29d7e49..12d3210 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1195,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1303,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();

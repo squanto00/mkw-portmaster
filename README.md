@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta (`v0.1.0-beta.13`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs Grand Prix (`36.0 fps` in-race, `42.0 fps` on Vehicles in `v0.1.0-beta.9`; `27–34 fps` steady in `v0.1.0-beta.11`), and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. `v0.1.0-beta.13` fixes **Licenses** not finding Starlet's `saves/nand/data/rksys.dat`, updates default controls (`X=west`, `Y=north`, `L=l1`, `R=r1`, `Z=r2`), adds **Exit to Launcher** in the in-game `Select + L1 + R1` overlay, adds an opt-in **Copy Diag Dump** (`saves/diag/`) toggle to pinpoint the Mii/kart/minimap bugs, and documents unsupported RG SP testing plus AI assistance.
+> **Status: Beta (`v0.1.0-beta.14`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs Grand Prix (`59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with zero `unready` skips in `v0.1.0-beta.13` warm-cache testing; kart thumbnails loaded and **Exit to Launcher** verified on hardware). `v0.1.0-beta.14` moves **Exit to Launcher** to the last row of the in-game overlay, adds lowercase (`abc`/`ABC`) OSK input, syncs license renames into Starlet's `saves/nand/menu/FaceLib/RFL_DB.dat`, adds a **Prebuild Shaders** launcher action plus **Shader Mode** (`BACKGROUND` / `SYNC (NO SKIP)`), and adds an in-place **Check Updates** GitHub Releases updater (SHA-256 verified, preserves user data).
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `RMCE01`)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -17,10 +17,12 @@ A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `R
   - **Play Mario Kart Wii** (`USA / RMCE01`)
   - **Retro Rewind** (`COMING SOON` placeholder — planned!)
   - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-Pad as Stick`, adjust stick deadzone & analog trigger modes
-  - **Licenses** — rename occupied Mario Kart Wii save slots in `saves/nand/data/rksys.dat` with an on-screen keyboard (validates `RKSD0006` header + CRC-32, backs up original to `rksys.dat.bak`, atomic write; also checks Dolphin-style `title/00010004/...` paths as fallbacks)
-  - **Settings** — Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — **`1.5X`/`2X` are experimental**; keep **Copy Mode** on `GPU FAST` when testing them), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)` — forces `EFB=528`), Copy Diag Dump (`ON` / `OFF` — writes PPM snapshots + stats to `saves/diag/`), IOS Trace Log, and Launcher on Boot toggle (hold **L1** at boot to re-open)
+  - **Licenses** — rename occupied Mario Kart Wii save slots in `saves/nand/data/rksys.dat` with an uppercase/lowercase (`abc`/`ABC`) on-screen keyboard and automatic `saves/nand/menu/FaceLib/RFL_DB.dat` Mii name sync (creates a minimal valid database and regular Mii entry if missing or linked to a Guest Mii; magic/CRC validated, one-time `.bak` backups, atomic writes)
+  - **Prebuild Shaders** — precompiles every shader listed in `cache/programs.list` (and any shipped `programs.list`) behind a progress bar before launching the game, showing the listed count on the menu
+  - **Settings** — Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — **`1.5X`/`2X` are experimental**; keep **Copy Mode** on `GPU FAST` when testing them), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Shader Mode (`BACKGROUND` / `SYNC (NO SKIP)` — synchronous mode avoids blank first-time models at the cost of a one-time compile hitch), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)` — forces `EFB=528`), Copy Diag Dump (`ON` / `OFF` — writes PPM snapshots + stats to `saves/diag/`), IOS Trace Log, and Launcher on Boot toggle (hold **L1** at boot to re-open)
+  - **Check Updates** — checks GitHub Releases (`squanto00/mkw-portmaster`) using `version.txt`, verifies the API SHA-256 digest and zip integrity, rejects unsafe paths/symlinks, updates program files + `Mario Kart Wii.sh` in place while preserving `baserom/`, `saves/`, `cache/`, `controls.cfg`, `launcher.cfg`, `mkw.env`, and logs, and relaunches into the Launcher with the result
   - **Input Test** — live button pills, stick crosshair, and trigger readout (hold mapped **Back** or **Start** for 0.6 s to return)
-- **In-game remapper & Exit to Launcher** — hold **`Select + L1 + R1`** (0.8 s) in-game to remap buttons, save to `ports/mkw/controls.cfg`, or choose **Exit to Launcher** to cleanly save and relaunch into the Launcher menu. Saved remaps apply to **both gameplay and the Launcher / Remap menus** (with dynamic on-screen button legends).
+- **In-game remapper & Exit to Launcher** — hold **`Select + L1 + R1`** (0.8 s) in-game to remap buttons, save to `ports/mkw/controls.cfg`, or choose **Exit to Launcher** (the last row) to cleanly save and relaunch into the Launcher menu. Saved remaps apply to **both gameplay and the Launcher / Remap menus** (with dynamic on-screen button legends).
 - **`baserom/` workflow** — keep your disc image neatly inside `ports/mkw/baserom/`.
 
 ---
@@ -83,7 +85,8 @@ Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX,
 
 ## Roadmap
 
-- [ ] Collect `Copy Diag` PPM dumps and fix the Mii face, kart thumbnail, and minimap visual bugs
+- [ ] Collect `Copy Diag` PPM dumps and fix the remaining minimap and Mii eyes/mouth bugs (kart thumbnails loaded once shaders were cached)
+- [ ] Bundle starter `programs.list` once uploaded from hardware testing
 - [ ] Collect & optimize in-race RK3566/Mali-G52 performance metrics (and revisit `1.5x` / `2x` scaling afterward)
 - [ ] **Retro Rewind** support (`Code.pul` static translation at `0x80394F60` / `0x81800000` + `RetroRewind6.xml` Riivolution overlays)
 - [ ] Optional **Retro WFC** online support (`/dev/net/ip/top` + `/dev/net/ssl`) if race pacing holds steady 60 fps
@@ -108,11 +111,12 @@ This clones [`kirklandsig/h700-ports`](https://github.com/kirklandsig/h700-ports
 ## Troubleshooting
 
 Check `ports/mkw/log.txt` after running:
+- **Blank first-time models / karts:** Run **Prebuild Shaders** in the Launcher once shaders are listed, or toggle **Shader Mode** to `SYNC (NO SKIP)` in **Settings** (`shader_sync = on` in `launcher.cfg`).
 - **Slow or uneven race FPS:** Open **Settings** in the Launcher and set **Frame Rate Cap** to `30 FPS` (or uncomment `export MKW_DRAW_RATE=30` in `ports/mkw/mkw.env`). Keep **Render Quality** at `1X` or `0.5X` and **Copy Mode** on `GPU FAST` — combining `1.5X`/`2X` with `CPU SYNC` forces heavy CPU readbacks (`glReadPixels` + software scaling) every frame.
 - **Debugging visual glitches (Miis, karts, minimap):** Turn on **Copy Diag Dump** in **Settings** (or `copy_diag = on` in `launcher.cfg`), visit the affected screens once, then attach `ports/mkw/saves/diag/` and `ports/mkw/log.txt` to an issue. Turn it back off afterward.
-- **Stuck after updating:** Delete `ports/mkw/cache/` to force clean retranslation and shader rebuild.
+- **Stuck after updating:** Use **Check Updates** in the Launcher to verify/update cleanly, or delete `ports/mkw/cache/` to force clean retranslation and shader rebuild.
 - **Debugging boot hangs:** Turn on **IOS Trace Log** in **Settings** (or `export GCRT_IOS_TRACE=1` in `mkw.env`) and open an issue with `log.txt`.
-- **Skipped launcher:** Hold **L1** while launching to open it again, or select **Exit to Launcher** inside the `Select + L1 + R1` overlay.
+- **Skipped launcher:** Hold **L1** while launching to open it again, or select **Exit to Launcher** (last row) inside the `Select + L1 + R1` overlay.
 
 ---
 

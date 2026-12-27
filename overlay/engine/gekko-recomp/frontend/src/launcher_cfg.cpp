@@ -113,6 +113,13 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
                 if (!warning.empty()) warning += "; ";
                 warning += "invalid show_fps '" + val + "'";
             }
+        } else if (key == "shader_sync") {
+            bool b = false;
+            if (parse_bool(val, b)) out.shader_sync = b;
+            else {
+                if (!warning.empty()) warning += "; ";
+                warning += "invalid shader_sync '" + val + "'";
+            }
         } else if (key == "copy_sync") {
             bool b = false;
             if (parse_bool(val, b)) out.copy_sync = b;
@@ -170,6 +177,8 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "queued_tasks = %d\n"
                  "# On-screen FPS overlay (in-game toggle: Select+D-Down or F3)\n"
                  "show_fps = %s\n"
+                 "# off = background compile (smoother), on = sync/no-skip (avoids blank first-time models)\n"
+                 "shader_sync = %s\n"
                  "# Diagnostic CPU sync texture copies (slower; forces EFB=528 to debug glitches)\n"
                  "copy_sync = %s\n"
                  "# Diagnostic EFB/texture-copy PPM dumps into saves/diag/ (debugging only)\n"
@@ -184,6 +193,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  (cfg.efb_height <= 456) ? 456 : 480,
                  std::clamp(cfg.queued_tasks, 0, 4),
                  cfg.show_fps ? "on" : "off",
+                 cfg.shader_sync ? "on" : "off",
                  cfg.copy_sync ? "on" : "off",
                  cfg.copy_diag ? "on" : "off",
                  cfg.ios_trace ? "on" : "off",

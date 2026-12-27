@@ -14,6 +14,8 @@ namespace gcrt {
 
 enum class LauncherResult {
     play,
+    prebuild,
+    update,
     quit,
 };
 
@@ -22,6 +24,9 @@ struct LauncherOptions {
     std::string disc_path;
     std::string disc_label;
     std::string saves_dir;
+    std::string cache_dir;
+    std::string version;
+    std::size_t listed_shaders = 0;
     bool by_label = true;
     bool force_open = false;
     std::function<void(const char*)> logger;

@@ -34,6 +34,7 @@ jobs:
           GC_CLANG: /usr/bin/clang-15
           GC_CLANGXX: /usr/bin/clang++-15
           GC_LLD: /usr/bin/ld.lld-15
+          MKW_VERSION: ${{ inputs.release_tag || github.ref_name }}
         run: bash scripts/build.sh
 
       - name: Exercise ARM64 startup with cross-build SDL and GL stubs

@@ -22,8 +22,8 @@ constexpr int kButtonRows = 12;
 constexpr int kRowDpadStick = 12;
 constexpr int kRowSave = 13;
 constexpr int kRowReset = 14;
-constexpr int kRowExitLauncher = 15;
-constexpr int kRowCancel = 16;
+constexpr int kRowCancel = 15;
+constexpr int kRowExitLauncher = 16;
 constexpr int kTotalRows = 17;
 
 constexpr std::uint64_t kComboHoldNs = 800000000ull;   // 0.8s

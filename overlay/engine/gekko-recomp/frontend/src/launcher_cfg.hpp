@@ -12,6 +12,7 @@ struct LauncherConfig {
     int efb_height = 480;        // 480 or 456
     int queued_tasks = 0;        // 0 = auto/default, 1..4
     bool show_fps = false;       // Show in-game FPS counter (toggle: Select+D-Down / F3)
+    bool shader_sync = false;    // Compile uncached shaders synchronously (no skipped draws/thumbnails)
     bool copy_sync = false;      // Diagnostic: GCRT_COPY_SYNC=1 (CPU texture copies; forces EFB=528)
     bool copy_diag = false;      // Diagnostic: GCRT_COPY_DIAG=1 (dump key EFB/copy PPMs to saves/diag)
     bool ios_trace = false;      // GCRT_IOS_TRACE=1

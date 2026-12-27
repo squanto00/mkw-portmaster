@@ -183,6 +183,21 @@ while true; do
     sleep 0.3
     continue
   fi
+  if [ "$CODE" -eq 43 ]; then
+    echo "=== mkw running GitHub updater (code 43) ===" >> "$LOG"
+    if command -v pm_message >/dev/null 2>&1; then
+      pm_message "Checking GitHub for updates..."
+    fi
+    if command -v python3 >/dev/null 2>&1 && [ -f "$GAMEDIR/helpers/updater.py" ]; then
+      python3 "$GAMEDIR/helpers/updater.py" --gamedir "$GAMEDIR" --update >> "$LOG" 2>&1 || true
+    else
+      echo "UPDATE FAILED: PYTHON3 OR UPDATER MISSING" > "$GAMEDIR/.launcher_status.txt"
+    fi
+    chmod +x "$GAMEDIR/mkw" "$GAMEDIR/helpers/"*.py 2>/dev/null || true
+    EXTRA_ARGS="--launcher"
+    sleep 0.3
+    continue
+  fi
   break
 done
 [ "$CODE" -eq 143 ] && CODE=0

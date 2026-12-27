@@ -58,13 +58,15 @@ On launch, a fullscreen menu opens before the game boots:
 - **Play Mario Kart Wii** (`RMCE01`) — start the game immediately.
 - **Retro Rewind** — placeholder (`COMING SOON`; not implemented yet).
 - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
-- **Licenses** — rename occupied `saves/nand/data/rksys.dat` license slots (CRC-32 validated, `.bak` backup, atomic write).
-- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/`), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
+- **Licenses** — rename occupied `saves/nand/data/rksys.dat` license slots with uppercase/lowercase (`abc`/`ABC`) OSK support, syncing the linked Mii name in `saves/nand/menu/FaceLib/RFL_DB.dat` (creating a valid database and regular Mii entry if missing or if the slot points to a built-in Guest Mii). Validated by magic/CRC with one-time `.bak` backups and atomic writes.
+- **Prebuild Shaders** — compiles every listed shader in `cache/programs.list` (and any shipped `programs.list`) behind a progress bar before launching the game, then returns to the Launcher with a summary.
+- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Shader Mode (`BACKGROUND` / `SYNC (NO SKIP)`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/`), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
+- **Check Updates** — pings GitHub Releases (`squanto00/mkw-portmaster`), verifies the SHA-256 digest and zip integrity, updates program files + `Mario Kart Wii.sh` in place while preserving `baserom/`, `saves/`, `cache/`, `controls.cfg`, `launcher.cfg`, `mkw.env`, and logs, then returns to the Launcher with the result.
 - **Input Test** — live readout of every button, trigger, and stick axis (hold mapped **Back** or **Start** for 0.6 s to return).
 
 ### Remapping Controls & Exiting to Launcher
 - **From Launcher:** Open **Controls & Remap** before starting the game.
-- **On-device (in-game):** Hold **Select + L1 + R1** for ~0.8 seconds to open the built-in remap overlay (or pass `--remap` to `mkw` to open it on launch). Use **D-pad Up/Down** to pick a row, confirm to bind a button (3 s timeout cancels), clear to set `NONE`, save to write `controls.cfg`, back to cancel, or select **Exit to Launcher** to cleanly save and relaunch into the Launcher menu.
+- **On-device (in-game):** Hold **Select + L1 + R1** for ~0.8 seconds to open the built-in remap overlay (or pass `--remap` to `mkw` to open it on launch). Use **D-pad Up/Down** to pick a row, confirm to bind a button (3 s timeout cancels), clear to set `NONE`, save to write `controls.cfg`, cancel without saving, or select **Exit to Launcher** (the last row) to cleanly save and relaunch into the Launcher menu.
 - **Text file:** Edit `ports/mkw/controls.cfg` directly (supports multiple comma-separated bindings per button, `none`, `dpad_as_stick = auto|on|off`, `stick_deadzone`, `trigger_threshold`, and `l_analog`/`r_analog`).
 - `Select + Start` (or `Menu + Start`) quits cleanly.
 

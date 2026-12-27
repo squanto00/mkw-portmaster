@@ -72,7 +72,17 @@ if [ "$(printf '%s\n' "$max_glibc" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.3
   echo "BaseOS supports glibc up to 2.35. Use the Ubuntu 22.04 cross toolchain." >&2
   exit 1
 fi
-chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw" "$STAGE/mkw/helpers/exit_combo.py"
+chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw" "$STAGE/mkw/helpers/exit_combo.py" "$STAGE/mkw/helpers/updater.py"
+
+VERSION="${MKW_VERSION:-}"
+if [ -z "$VERSION" ]; then
+  VERSION="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || true)"
+fi
+if [ -z "$VERSION" ] && [ -f "$ROOT/packaging/mkw/version.txt" ]; then
+  VERSION="$(tr -d '\r\n ' < "$ROOT/packaging/mkw/version.txt")"
+fi
+printf '%s\n' "${VERSION:-dev}" > "$STAGE/mkw/version.txt"
+echo "Stamped version: $(cat "$STAGE/mkw/version.txt")"
 
 OUT="$DIST/mkw.zip"
 rm -f "$OUT"
@@ -80,7 +90,7 @@ python3 - "$STAGE" "$OUT" <<'PY'
 import os, sys, zipfile
 
 pkg, out = sys.argv[1], sys.argv[2]
-execs = {"Mario Kart Wii.sh", "mkw/mkw", "mkw/helpers/exit_combo.py"}
+execs = {"Mario Kart Wii.sh", "mkw/mkw", "mkw/helpers/exit_combo.py", "mkw/helpers/updater.py"}
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
     for root, dirs, files in os.walk(pkg):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
