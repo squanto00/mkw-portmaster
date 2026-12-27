@@ -40,9 +40,16 @@ GC_CLANG="${GC_CLANG:-$(command -v clang)}"
 GC_CLANGXX="${GC_CLANGXX:-$(command -v clang++)}"
 GC_LLD="${GC_LLD:-$(command -v ld.lld)}"
 
+# Clang 15 on Ubuntu 22.04 predates --no-default-config; keep the RK3566 Cortex-A55 flags.
+toolchain="$SRC/mkw/cmake/aarch64-rk3566.cmake"
+if ! "$GC_CLANG" --no-default-config -x c -c /dev/null -o /dev/null >/dev/null 2>&1; then
+  sed 's/--no-default-config //g' "$toolchain" > "$WORK/rk3566.cmake"
+  toolchain="$WORK/rk3566.cmake"
+fi
+
 cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_TOOLCHAIN_FILE="$SRC/mkw/cmake/aarch64-rk3566.cmake" \
+  -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
   -DGC_SYSROOT="$SYSROOT" \
   -DGC_CLANG="$GC_CLANG" \
   -DGC_CLANGXX="$GC_CLANGXX" \
@@ -52,13 +59,19 @@ cmake -S "$SRC/mkw/src" -B "$BUILD" -G Ninja \
 
 cmake --build "$BUILD" --target mkw
 
-aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep -q " T hle_OSNotifyLink$"
-aarch64-linux-gnu-nm -D "$BUILD/mkw" | grep -q " T hle_OSNotifyUnlink$"
-
 STAGE="$WORK/pkg"
 rm -rf "$STAGE"
 cp -r "$ROOT/packaging" "$STAGE"
-cp "$BUILD/mkw" "$STAGE/mkw/mkw"
+aarch64-linux-gnu-strip --strip-unneeded -o "$STAGE/mkw/mkw" "$BUILD/mkw"
+aarch64-linux-gnu-nm -D "$STAGE/mkw/mkw" | grep -q " T hle_OSNotifyLink$"
+aarch64-linux-gnu-nm -D "$STAGE/mkw/mkw" | grep -q " T hle_OSNotifyUnlink$"
+aarch64-linux-gnu-readelf -d "$STAGE/mkw/mkw" | grep NEEDED
+max_glibc=$(aarch64-linux-gnu-readelf -V "$STAGE/mkw/mkw" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+echo "Required libc: $max_glibc"
+if [ "$(printf '%s\n' "$max_glibc" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+  echo "BaseOS supports glibc up to 2.35. Use the Ubuntu 22.04 cross toolchain." >&2
+  exit 1
+fi
 chmod 0755 "$STAGE/Mario Kart Wii.sh" "$STAGE/mkw/mkw" "$STAGE/mkw/helpers/exit_combo.py"
 
 OUT="$DIST/mkw.zip"

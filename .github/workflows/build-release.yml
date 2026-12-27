@@ -16,7 +16,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # BaseOS 1.7.2 provides glibc 2.35, which stays forward-compatible with dArkOS (glibc 2.41).
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -24,12 +25,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld llvm cmake ninja-build git python3 \
+            clang-15 lld-15 llvm-15 qemu-user cmake ninja-build git python3 \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
             libsdl2-dev libgles-dev libegl-dev
 
       - name: Build mkw.zip
+        env:
+          GC_CLANG: /usr/bin/clang-15
+          GC_CLANGXX: /usr/bin/clang++-15
+          GC_LLD: /usr/bin/ld.lld-15
         run: bash scripts/build.sh
+
+      - name: Exercise ARM64 startup with cross-build SDL and GL stubs
+        run: |
+          root="$PWD/work/h700-ports/build/sysroot"
+          cd "$root/usr/lib/aarch64-linux-gnu"
+          ln -sf libSDL2.so libSDL2-2.0.so.0
+          ln -sf libGLESv2.so libGLESv2.so.2
+          ln -sf libEGL.so libEGL.so.1
+          cd "$GITHUB_WORKSPACE"
+          unzip -p dist/mkw.zip mkw/mkw > work/test-mkw
+          chmod +x work/test-mkw
+          code=0
+          test -f /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1
+          qemu-aarch64 -cpu cortex-a55 -L /usr/aarch64-linux-gnu \
+            -E LD_LIBRARY_PATH="$root/usr/lib/aarch64-linux-gnu" -E LD_BIND_NOW=1 \
+            work/test-mkw 2>work/usage || code=$?
+          cat work/usage
+          test "$code" = 2
+          grep -q '^usage: .* DISC SAVES SHADER_CACHE' work/usage
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
