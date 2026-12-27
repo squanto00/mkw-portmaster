@@ -254,6 +254,40 @@ index 29d7e49..a30d22f 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
+diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
+index 8b1d225..f1c60b8 100644
+--- a/engine/gekko-recomp/runtime/src/gx.cpp
++++ b/engine/gekko-recomp/runtime/src/gx.cpp
+@@ -254,15 +254,18 @@ struct Pipe final : GatherPipe {
+     void set_cpu_fifo(std::uint32_t b, std::uint32_t e, std::uint32_t w) override {
+         if (verbosity > 3 && b != base) log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
+         if (tracing) trace('F', b, e, w, nullptr);
++        const std::uint32_t addr_mask = wii() ? 0x1FFFFFE0u : 0x03FFFFE0u;
++        const std::uint32_t wrap_bit = wii() ? 0x20000000u : 0x04000000u;
+         base = b;
+         end = e;
+-        wptr = w & 0x03FFFFE0u;
+-        wrap = w & 0x04000000u;
++        wptr = w & addr_mask;
++        wrap = w & wrap_bit;
+     }
+     std::uint32_t write_pointer() override { return wptr | wrap; }
+ 
+     void burst(const std::uint8_t* bytes, std::size_t count) override {
+         const bool linked = cp.linked();
++        const std::uint32_t wrap_bit = wii() ? 0x20000000u : 0x04000000u;
+         if (observer) observer(bytes, 32 * count, linked);
+         for (std::size_t k = 0; k < count; ++k) {
+             const std::uint8_t* b = bytes + 32 * k;
+@@ -276,7 +279,7 @@ struct Pipe final : GatherPipe {
+             // The end register holds the address of the FIFO's last burst.
+             if (end && wptr > end) {
+                 wptr = base;
+-                wrap ^= 0x04000000u;
++                wrap ^= wrap_bit;
+             }
+         }
+         set_cpu_fifo_write(wptr | wrap);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 index 94daa7b..1cf84b0 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
@@ -267,6 +301,28 @@ index 94daa7b..1cf84b0 100644
 +            log_guest_stack("GX stream");
              fatal("GX stream: %s (chunk of %zu bytes, %llu bytes before)", s.message.c_str(), size,
                    static_cast<unsigned long long>(stats.bytes - size));
+         }
+diff --git a/engine/gekko-recomp/runtime/src/io.cpp b/engine/gekko-recomp/runtime/src/io.cpp
+index 1e52139..936a7dc 100644
+--- a/engine/gekko-recomp/runtime/src/io.cpp
++++ b/engine/gekko-recomp/runtime/src/io.cpp
+@@ -33,12 +33,14 @@ struct ProcessorInterface final : Device {
+         }
+     }
+     void write32(std::uint32_t o, std::uint32_t v) override {
++        const std::uint32_t addr_mask = wii() ? 0x1FFFFFE0u : 0x03FFFFE0u;
++        const std::uint32_t wrap_bit = wii() ? 0x20000000u : 0x04000000u;
+         switch (o) {
+         case 0x00: latched &= ~v; interrupts_changed(); break;
+         case 0x04: mask = v; interrupts_changed(); break;
+-        case 0x0C: fifo_base = v & 0x03FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+-        case 0x10: fifo_end = v & 0x03FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+-        case 0x14: fifo_write = v & 0x07FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
++        case 0x0C: fifo_base = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
++        case 0x10: fifo_end = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
++        case 0x14: fifo_write = v & (addr_mask | wrap_bit); if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
+         case 0x24: reset = v; break;
+         default: break;
          }
 diff --git a/engine/starlet/include/starlet/gx/decoder.hpp b/engine/starlet/include/starlet/gx/decoder.hpp
 index 23191ba..3350fc5 100644

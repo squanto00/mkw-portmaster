@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta pre-release (`v0.1.0-beta.6`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. In-race performance and the license-creation crash are actively being diagnosed on hardware.
+> **Status: Beta pre-release (`v0.1.0-beta.7`).** Boots on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**), translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves cleanly (`rksys.dat` / `shared2/wc24` / `RFL_Res.dat`), holds steady `59.9 fps` in menus, and ships a built-in fullscreen GLES 3.1 Launcher & button remapper whose saved mappings apply to both gameplay and menus. `v0.1.0-beta.7` fixes Wii MEM2 `PI_FIFO_*` address masking (`0x1FFFFFE0`) and wrap bit 29 (`0x20000000`) to fix the license-creation display-list crash (awaiting hardware verification).
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (USA / NTSC-U, `RMCE01`)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
