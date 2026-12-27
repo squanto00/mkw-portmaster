@@ -32,7 +32,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..9b0f4be 100644
+index 29d7e49..2606956 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,11 @@
@@ -247,7 +247,7 @@ index 29d7e49..9b0f4be 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +815,34 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +815,35 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -271,9 +271,10 @@ index 29d7e49..9b0f4be 100644
 +        const std::string lcfg_path = (env_lcfg && *env_lcfg) ? env_lcfg : "launcher.cfg";
 +        std::string lwarn;
 +        if (load_launcher_config(lcfg_path, launcher_cfg, lwarn)) {
-+            log("Launcher: loaded %s (show=%s, draw_rate=%d, efb=%d, queue=%d, fps=%s, ios_trace=%s)\n",
++            log("Launcher: loaded %s (show=%s, draw_rate=%d, half_res=%s, efb=%d, queue=%d, fps=%s, ios_trace=%s)\n",
 +                lcfg_path.c_str(), launcher_cfg.show_launcher ? "on" : "off",
-+                launcher_cfg.draw_rate, launcher_cfg.efb_height, launcher_cfg.queued_tasks,
++                launcher_cfg.draw_rate, launcher_cfg.half_resolution ? "on" : "off",
++                launcher_cfg.efb_height, launcher_cfg.queued_tasks,
 +                launcher_cfg.show_fps ? "on" : "off",
 +                launcher_cfg.ios_trace ? "on" : "off");
 +            if (!lwarn.empty()) log("Launcher warning: %s\n", lwarn.c_str());
@@ -282,7 +283,7 @@ index 29d7e49..9b0f4be 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +863,42 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +864,42 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -325,7 +326,7 @@ index 29d7e49..9b0f4be 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,8 +917,8 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +918,13 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -334,9 +335,14 @@ index 29d7e49..9b0f4be 100644
 +    limits.efb.height = efb_height;
 +    if (queued_tasks) limits.queued_tasks = queued_tasks;
      limits.direct.shading = std::getenv("GCRT_SHADING_EXACT") ? sg::DirectShading::exact : sg::DirectShading::fast;
++    if (launcher_cfg.half_resolution && limits.direct.shading == sg::DirectShading::fast)
++        limits.render_divisor = 2;
++    log("Render: %dx%d (divisor %d, draw cap %u, GL queue %zu)\n",
++        640 / limits.render_divisor, efb_height / limits.render_divisor, limits.render_divisor, draw_rate, limits.queued_tasks);
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
-@@ -797,11 +934,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+     // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
+@@ -797,11 +939,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -356,7 +362,7 @@ index 29d7e49..9b0f4be 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +967,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +972,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -369,7 +375,7 @@ index 29d7e49..9b0f4be 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1083,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1088,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();

@@ -7,6 +7,7 @@ namespace gcrt {
 
 struct LauncherConfig {
     bool show_launcher = true;   // Show launcher menu on boot (hold L1 at boot to force open)
+    bool half_resolution = false; // true = 1/2 internal render resolution (render_divisor = 2)
     int draw_rate = 0;           // 0 = auto (60 FPS), 30 = cap rendered frames to 30 FPS
     int efb_height = 480;        // 480 or 456
     int queued_tasks = 0;        // 0 = auto/default, 1..4

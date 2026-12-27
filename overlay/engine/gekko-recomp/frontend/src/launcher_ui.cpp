@@ -53,15 +53,16 @@ constexpr int kCtrlCount = 20;
 
 // Settings rows.
 constexpr int kSetDrawRate = 0;
-constexpr int kSetEfbHeight = 1;
-constexpr int kSetQueue = 2;
-constexpr int kSetShowFps = 3;
-constexpr int kSetIosTrace = 4;
-constexpr int kSetShowLauncher = 5;
-constexpr int kSetSave = 6;
-constexpr int kSetReset = 7;
-constexpr int kSetCancel = 8;
-constexpr int kSetCount = 9;
+constexpr int kSetRenderQuality = 1;
+constexpr int kSetEfbHeight = 2;
+constexpr int kSetQueue = 3;
+constexpr int kSetShowFps = 4;
+constexpr int kSetIosTrace = 5;
+constexpr int kSetShowLauncher = 6;
+constexpr int kSetSave = 7;
+constexpr int kSetReset = 8;
+constexpr int kSetCancel = 9;
+constexpr int kSetCount = 10;
 
 const char* kCtrlNames[kCtrlButtons] = {
     "A (GAS)",   "B (BRAKE)", "X",        "Y",
@@ -451,6 +452,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
             auto cycle_setting = [&](int row, int step) {
                 if (row == kSetDrawRate) set_draft.draw_rate = (set_draft.draw_rate == 30) ? 0 : 30;
+                else if (row == kSetRenderQuality) set_draft.half_resolution = !set_draft.half_resolution;
                 else if (row == kSetEfbHeight) set_draft.efb_height = (set_draft.efb_height == 456) ? 480 : 456;
                 else if (row == kSetQueue) set_draft.queued_tasks = (set_draft.queued_tasks + step + 5) % 5;
                 else if (row == kSetShowFps) set_draft.show_fps = !set_draft.show_fps;
@@ -689,6 +691,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 const float row_h = std::min(ch + float(scale) * 9.0f, (body_h - float(scale) * 6.0f) / kSetCount - row_gap);
                 const char* names[kSetCount] = {
                     "FRAME RATE CAP",
+                    "RENDER QUALITY",
                     "INTERNAL EFB HEIGHT",
                     "GL TASK QUEUE",
                     "SHOW FPS (SEL+DN)",
@@ -700,6 +703,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 };
                 std::string vals[kSetCount];
                 vals[kSetDrawRate] = (set_draft.draw_rate == 30) ? "30 FPS CAP" : "AUTO (60 FPS)";
+                vals[kSetRenderQuality] = set_draft.half_resolution ? "PERFORMANCE (1/2)" : "NATIVE";
                 vals[kSetEfbHeight] = std::to_string(set_draft.efb_height);
                 vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
                 vals[kSetShowFps] = set_draft.show_fps ? "ON" : "OFF";
