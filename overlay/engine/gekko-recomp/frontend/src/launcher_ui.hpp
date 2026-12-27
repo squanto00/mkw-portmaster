@@ -16,11 +16,13 @@ enum class LauncherResult {
     play,
     prebuild,
     update,
+    relaunch,
     quit,
 };
 
 struct LauncherOptions {
     std::string title;
+    std::string game_dir;
     std::string disc_path;
     std::string disc_label;
     std::string saves_dir;

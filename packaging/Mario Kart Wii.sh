@@ -185,9 +185,6 @@ while true; do
   fi
   if [ "$CODE" -eq 43 ]; then
     echo "=== mkw running GitHub updater (code 43) ===" >> "$LOG"
-    if command -v pm_message >/dev/null 2>&1; then
-      pm_message "Checking GitHub for updates..."
-    fi
     if command -v python3 >/dev/null 2>&1 && [ -f "$GAMEDIR/helpers/updater.py" ]; then
       python3 "$GAMEDIR/helpers/updater.py" --gamedir "$GAMEDIR" --update >> "$LOG" 2>&1 || true
     else

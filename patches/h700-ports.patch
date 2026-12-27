@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..19ccc1b 100644
+index 29d7e49..3270349 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -472,7 +472,7 @@ index 29d7e49..19ccc1b 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +1002,117 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1002,124 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -499,6 +499,9 @@ index 29d7e49..19ccc1b 100644
 +        } catch (const std::exception&) {
 +            // Leave fallback disc_label untouched if the image cannot be opened yet.
 +        }
++        lopts.game_dir = exe_dir();
++        if (!lopts.game_dir.empty() && lopts.game_dir.back() == '/') lopts.game_dir.pop_back();
++        if (lopts.game_dir.empty()) lopts.game_dir = ".";
 +        lopts.saves_dir = saves;
 +        lopts.cache_dir = cache;
 +        lopts.version = read_port_version();
@@ -509,6 +512,10 @@ index 29d7e49..19ccc1b 100644
 +        const LauncherResult lres = run_launcher(display.window, *pads.controllers, lopts, launcher_cfg, pads.cfg);
 +        if (lres == LauncherResult::quit) {
 +            return 0;
++        }
++        if (lres == LauncherResult::relaunch) {
++            log("Launcher: relaunching updated binary (code 42)\n");
++            return 42;
 +        }
 +        if (lres == LauncherResult::update) {
 +            log("Launcher: exiting with code 43 to run updater\n");
@@ -590,7 +597,7 @@ index 29d7e49..19ccc1b 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,9 +1131,24 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,9 +1138,24 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -617,7 +624,7 @@ index 29d7e49..19ccc1b 100644
      // Recompiled code writes guest RAM without telling the renderer.
      limits.direct.stamp_resident_copies = true;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
-@@ -790,6 +1156,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -790,6 +1163,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      limits.direct.program_cache = cache;
      // Brawl draws with over 256 programs in one match; a program dropped too early comes back a few frames late.
      limits.direct.programs = 1024;
@@ -625,7 +632,7 @@ index 29d7e49..19ccc1b 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1164,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1171,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -645,7 +652,7 @@ index 29d7e49..19ccc1b 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1197,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1204,14 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -662,7 +669,7 @@ index 29d7e49..19ccc1b 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1317,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1324,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();

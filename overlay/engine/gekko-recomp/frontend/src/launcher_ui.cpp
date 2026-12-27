@@ -6,11 +6,15 @@
 #include <starlet/host/quit.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace gcrt {
@@ -32,6 +36,13 @@ enum class Screen {
     rename_license,
     settings,
     input_test,
+    updating,
+};
+
+enum class UpdatePhase {
+    checking,
+    crashed,
+    pitstop_clear,
 };
 
 // Home rows.
@@ -144,16 +155,82 @@ std::string upper_trunc(std::string s, std::size_t max_len) {
     return trunc_str(std::move(s), max_len);
 }
 
-std::string consume_launcher_status() {
-    FILE* f = std::fopen(".launcher_status.txt", "rb");
+std::string consume_launcher_status(const std::string& game_dir = {}) {
+    const std::string path = game_dir.empty() ? ".launcher_status.txt" : (game_dir + "/.launcher_status.txt");
+    FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return {};
     char buf[160] = {};
     const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
     std::fclose(f);
-    std::remove(".launcher_status.txt");
+    std::remove(path.c_str());
     std::string s(buf, n);
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
     return s;
+}
+
+void push_checkered_bar(std::vector<Vertex>& verts, float x, float y, float w, float h, float sq,
+                        const Color& a, const Color& b) {
+    if (sq <= 1.0f || w <= 0.0f || h <= 0.0f) return;
+    const int cols = std::max(1, int(std::ceil(w / sq)));
+    const int rows = std::max(1, int(std::ceil(h / sq)));
+    for (int r = 0; r < rows; ++r) {
+        const float ry = y + float(r) * sq;
+        const float rh = std::min(sq, y + h - ry);
+        for (int c = 0; c < cols; ++c) {
+            const float rx = x + float(c) * sq;
+            const float rw = std::min(sq, x + w - rx);
+            push_quad(verts, rx, ry, rw, rh, ((r + c) & 1) ? b : a);
+        }
+    }
+}
+
+int run_updater_subprocess(const std::string& game_dir, std::string& output_out) {
+    output_out.clear();
+    const std::string dir = game_dir.empty() ? "." : game_dir;
+    const std::string script = dir + "/helpers/updater.py";
+    if (::access(script.c_str(), R_OK) != 0) {
+        output_out = "updater: missing " + script + "\n";
+        return 127;
+    }
+    int fds[2] = {-1, -1};
+    if (::pipe(fds) != 0) {
+        output_out = "updater: pipe failed\n";
+        return -1;
+    }
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(fds[0]);
+        ::close(fds[1]);
+        output_out = "updater: fork failed\n";
+        return -1;
+    }
+    if (pid == 0) {
+        ::close(fds[0]);
+        ::dup2(fds[1], STDOUT_FILENO);
+        ::dup2(fds[1], STDERR_FILENO);
+        ::close(fds[1]);
+        char* const argv[] = {
+            const_cast<char*>("python3"),
+            const_cast<char*>(script.c_str()),
+            const_cast<char*>("--gamedir"),
+            const_cast<char*>(dir.c_str()),
+            const_cast<char*>("--update"),
+            nullptr,
+        };
+        ::execvp("python3", argv);
+        ::_exit(127);
+    }
+    ::close(fds[1]);
+    char buf[512];
+    for (;;) {
+        const ssize_t n = ::read(fds[0], buf, sizeof buf);
+        if (n <= 0) break;
+        output_out.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(fds[0]);
+    int st = 0;
+    if (::waitpid(pid, &st, 0) < 0) return -1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
 
 const char* dpad_mode_str(DpadStickMode m) {
@@ -266,7 +343,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
     bool bind_wait_release = false;
     std::uint64_t bind_deadline_ns = 0;
 
-    std::string status = consume_launcher_status();
+    std::string status = consume_launcher_status(opts.game_dir);
     std::uint64_t status_until_ns = status.empty() ? 0 : (steady_ns() + 6000000000ull);
     auto set_status = [&](const std::string& msg, std::uint64_t now, std::uint64_t dur_ns = 2000000000ull) {
         status = msg;
@@ -275,6 +352,16 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
 
     bool test_hold_active = false;
     std::uint64_t test_hold_start = 0;
+
+    UpdatePhase update_phase = UpdatePhase::checking;
+    std::string update_detail;
+    std::uint64_t update_start_ns = 0;
+    std::uint64_t update_phase_until_ns = 0;
+    std::thread updater_thread;
+    std::atomic<bool> updater_running{false};
+    std::atomic<bool> updater_done{false};
+    int updater_rc = 0;
+    std::string updater_output;
 
     std::uint32_t prev_pad_bits = boot_mask;
     KbNav prev_kb{};
@@ -303,12 +390,12 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
         const std::uint64_t now = steady_ns();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_QUIT) {
+            if (ev.type == SDL_QUIT && !updater_running.load(std::memory_order_acquire)) {
                 result = LauncherResult::quit;
                 running = false;
             }
         }
-        if (starlet::host::quit_requested()) {
+        if (starlet::host::quit_requested() && !updater_running.load(std::memory_order_acquire)) {
             result = LauncherResult::quit;
             running = false;
         }
@@ -399,8 +486,25 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     wait_initial_release = true;
                     status.clear();
                 } else if (home_sel == kHomeUpdate) {
-                    result = LauncherResult::update;
-                    running = false;
+                    if (updater_thread.joinable()) updater_thread.join();
+                    update_phase = UpdatePhase::checking;
+                    update_detail.clear();
+                    update_start_ns = now;
+                    update_phase_until_ns = 0;
+                    updater_rc = 0;
+                    updater_output.clear();
+                    updater_done.store(false, std::memory_order_release);
+                    updater_running.store(true, std::memory_order_release);
+                    const std::string gdir = opts.game_dir.empty() ? "." : opts.game_dir;
+                    say("Launcher: checking GitHub for updates (in-process pitstop UI)\n");
+                    updater_thread = std::thread([gdir, &updater_rc, &updater_output, &updater_running, &updater_done] {
+                        updater_rc = run_updater_subprocess(gdir, updater_output);
+                        updater_running.store(false, std::memory_order_release);
+                        updater_done.store(true, std::memory_order_release);
+                    });
+                    screen = Screen::updating;
+                    wait_initial_release = true;
+                    status.clear();
                 } else if (home_sel == kHomeTest) {
                     screen = Screen::input_test;
                     test_hold_active = false;
@@ -724,6 +828,43 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else {
                 test_hold_active = false;
             }
+        } else if (screen == Screen::updating) {
+            if (update_phase == UpdatePhase::checking) {
+                if (updater_done.load(std::memory_order_acquire)) {
+                    if (updater_thread.joinable()) updater_thread.join();
+                    if (!updater_output.empty()) say(updater_output);
+                    updater_done.store(false, std::memory_order_release);
+                    const std::string st = consume_launcher_status(opts.game_dir);
+                    const bool is_updated = (updater_rc == 0 && st.rfind("UPDATED TO ", 0) == 0);
+                    const bool is_uptodate = (updater_rc == 0 && st.rfind("UP TO DATE", 0) == 0);
+                    if (is_updated) {
+                        update_phase = UpdatePhase::pitstop_clear;
+                        update_detail = st;
+                        update_phase_until_ns = now + 2600000000ull;
+                        wait_initial_release = true;
+                    } else if (is_uptodate) {
+                        screen = Screen::home;
+                        wait_initial_release = true;
+                        set_status(st, now, 3500000000ull);
+                    } else {
+                        update_phase = UpdatePhase::crashed;
+                        update_detail = st.empty() ? "UPDATE FAILED (OFFLINE/DOWNLOAD)" : st;
+                        update_phase_until_ns = now + 3500000000ull;
+                        wait_initial_release = true;
+                    }
+                }
+            } else if (update_phase == UpdatePhase::crashed) {
+                if (press_confirm || press_back || press_save || now >= update_phase_until_ns) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    set_status(update_detail, now, 4500000000ull);
+                }
+            } else if (update_phase == UpdatePhase::pitstop_clear) {
+                if (press_confirm || press_back || press_save || now >= update_phase_until_ns) {
+                    result = LauncherResult::relaunch;
+                    running = false;
+                }
+            }
         }
 
         // Render frame.
@@ -749,6 +890,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             else if (screen == Screen::licenses) title_txt += "LICENSES";
             else if (screen == Screen::rename_license) title_txt += "RENAME LICENSE";
             else if (screen == Screen::settings) title_txt += "SETTINGS";
+            else if (screen == Screen::updating) title_txt += "PITSTOP UPDATE";
             else title_txt += "INPUT TEST";
             push_text(verts, pad_x, float(scale) * 5.0f, scale, title_txt, {0.92f, 0.96f, 1.0f, 1.0f});
             if (!opts.version.empty()) {
@@ -766,7 +908,11 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             const std::string y_lbl = short_bind_label(nav.clear);
             const std::string s_lbl = short_bind_label(nav.save);
             std::string legend;
-            if (!status.empty()) {
+            if (screen == Screen::updating) {
+                if (update_phase == UpdatePhase::checking) legend = "PLEASE WAIT - DO NOT POWER OFF";
+                else if (update_phase == UpdatePhase::crashed) legend = c_lbl + "/" + b_lbl + ": BACK TO LAUNCHER";
+                else legend = c_lbl + "/" + b_lbl + ": RELAUNCH NOW";
+            } else if (!status.empty()) {
                 legend = status;
             } else if (screen == Screen::home) {
                 legend = c_lbl + ":OPEN  SEL+ST:QUIT  REMAP:SEL+L1+R1";
@@ -1162,6 +1308,84 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     push_quad(verts, bx, by, bw, bh, {0.16f, 0.20f, 0.28f, 1.0f});
                     push_quad(verts, bx, by, bw * frac, bh, {1.0f, 0.82f, 0.25f, 1.0f});
                 }
+            } else if (screen == Screen::updating) {
+                Color bg_c{0.07f, 0.11f, 0.18f, 1.0f};
+                Color bd_c{0.34f, 0.72f, 1.0f, 1.0f};
+                Color chk_a{0.92f, 0.96f, 1.0f, 1.0f};
+                Color chk_b{0.10f, 0.15f, 0.24f, 1.0f};
+                Color head_c{1.0f, 0.90f, 0.36f, 1.0f};
+                std::string line1, line2, sub;
+
+                if (update_phase == UpdatePhase::checking) {
+                    const int phase_tick = int(((now - update_start_ns) / 350000000ull) % 4ull);
+                    line1 = "READY, SET, GO!";
+                    line2 = "CHECK GITHUB";
+                    sub = std::string("CHECKING & DOWNLOADING") + std::string(std::size_t(phase_tick), '.');
+                } else if (update_phase == UpdatePhase::crashed) {
+                    bg_c = {0.18f, 0.07f, 0.08f, 1.0f};
+                    bd_c = {1.0f, 0.34f, 0.30f, 1.0f};
+                    chk_a = {1.0f, 0.36f, 0.30f, 1.0f};
+                    chk_b = {0.20f, 0.08f, 0.09f, 1.0f};
+                    head_c = {1.0f, 0.86f, 0.80f, 1.0f};
+                    line1 = "OH NO!";
+                    line2 = "THERE IS A CRASH!";
+                    sub = update_detail;
+                } else {
+                    bg_c = {0.07f, 0.16f, 0.10f, 1.0f};
+                    bd_c = {0.38f, 0.94f, 0.54f, 1.0f};
+                    chk_a = {0.96f, 1.0f, 0.96f, 1.0f};
+                    chk_b = {0.10f, 0.28f, 0.16f, 1.0f};
+                    head_c = {0.58f, 1.0f, 0.68f, 1.0f};
+                    line1 = "CLEAR TO LEAVE";
+                    line2 = "THE PITSTOP!";
+                    sub = update_detail;
+                }
+
+                push_quad(verts, card_x, body_top, card_w, body_h, bg_c);
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale) * 1.5f, bd_c);
+                const float strip_h = float(scale) * 8.0f;
+                const float sq = float(scale) * 4.0f;
+                push_checkered_bar(verts, card_x + float(scale) * 2.0f, body_top + float(scale) * 2.0f,
+                                   card_w - float(scale) * 4.0f, strip_h, sq, chk_a, chk_b);
+                push_checkered_bar(verts, card_x + float(scale) * 2.0f, body_top + body_h - strip_h - float(scale) * 2.0f,
+                                   card_w - float(scale) * 4.0f, strip_h, sq, chk_a, chk_b);
+
+                const int big_scale = std::max(scale, std::min(scale * 2, int((card_w - 16.0f * float(scale)) / (18.0f * 6.0f))));
+                const float big_cw = 6.0f * float(big_scale);
+                const float big_ch = 8.0f * float(big_scale);
+                const float mid_y = body_top + body_h * 0.5f;
+
+                // Animated 3-light racing gantry above headline.
+                const float light_sz = float(scale) * 8.0f;
+                const float light_gap = float(scale) * 6.0f;
+                const float total_lw = 3.0f * light_sz + 2.0f * light_gap;
+                const float lx0 = card_x + (card_w - total_lw) * 0.5f;
+                const float ly = mid_y - big_ch * 1.9f - light_sz;
+                const int active_light = int(((now - update_start_ns) / 450000000ull) % 3ull);
+                for (int i = 0; i < 3; ++i) {
+                    Color lc_on = (i == 0) ? Color{1.0f, 0.25f, 0.22f, 1.0f}
+                                : (i == 1) ? Color{1.0f, 0.80f, 0.20f, 1.0f}
+                                           : Color{0.30f, 0.96f, 0.45f, 1.0f};
+                    Color lc_off{0.18f, 0.20f, 0.24f, 1.0f};
+                    bool lit = (update_phase == UpdatePhase::pitstop_clear) ? (i == 2)
+                             : (update_phase == UpdatePhase::crashed)       ? (i == 0)
+                                                                            : (i <= active_light);
+                    const float lx = lx0 + float(i) * (light_sz + light_gap);
+                    push_quad(verts, lx, ly, light_sz, light_sz, lit ? lc_on : lc_off);
+                    push_border(verts, lx, ly, light_sz, light_sz, float(scale), {0.06f, 0.08f, 0.12f, 1.0f});
+                }
+
+                const float l1x = card_x + (card_w - float(line1.size()) * big_cw) * 0.5f;
+                const float l2x = card_x + (card_w - float(line2.size()) * big_cw) * 0.5f;
+                push_text(verts, l1x, mid_y - big_ch * 1.2f, big_scale, line1, head_c);
+                push_text(verts, l2x, mid_y + float(scale) * 2.0f, big_scale, line2, {1.0f, 1.0f, 1.0f, 1.0f});
+
+                if (!sub.empty()) {
+                    const std::size_t sub_max = std::max<std::size_t>(18, std::size_t((card_w - 16.0f * float(scale)) / cw));
+                    const std::string sub_disp = trunc_str(sub, sub_max);
+                    const float sx = card_x + (card_w - float(sub_disp.size()) * cw) * 0.5f;
+                    push_text(verts, sx, mid_y + big_ch + float(scale) * 10.0f, scale, sub_disp, {0.86f, 0.90f, 0.96f, 1.0f});
+                }
             }
 
             canvas.flush(w, h, verts, true, {0.04f, 0.06f, 0.10f, 1.0f});
@@ -1171,12 +1395,17 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
         }
     }
 
+    if (updater_thread.joinable()) updater_thread.join();
+
     if (result == LauncherResult::play) {
         wait_all_released(400);
         say("Launcher: starting Mario Kart Wii\n");
     } else if (result == LauncherResult::prebuild) {
         wait_all_released(250);
         say("Launcher: prebuilding shaders\n");
+    } else if (result == LauncherResult::relaunch) {
+        wait_all_released(250);
+        say("Launcher: update installed; relaunching\n");
     } else if (result == LauncherResult::update) {
         wait_all_released(250);
         say("Launcher: checking GitHub for updates\n");
