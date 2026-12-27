@@ -48,7 +48,7 @@ jobs:
           chmod +x work/test-mkw
           code=0
           test -f /usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1
-          qemu-aarch64 -cpu cortex-a55 -L /usr/aarch64-linux-gnu \
+          qemu-aarch64 -cpu max -L /usr/aarch64-linux-gnu \
             -E LD_LIBRARY_PATH="$root/usr/lib/aarch64-linux-gnu" -E LD_BIND_NOW=1 \
             work/test-mkw 2>work/usage || code=$?
           cat work/usage
