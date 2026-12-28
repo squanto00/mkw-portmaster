@@ -91,6 +91,119 @@ inline bool write_topdown_ppm(const std::string& path, const std::vector<std::ui
     return std::fflush(f) == 0 && std::fclose(f) == 0;
 }
 
+inline std::uint32_t png_crc32_update(std::uint32_t crc, const std::uint8_t* data, std::size_t len) {
+    for (std::size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; ++b) crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1u));
+    }
+    return crc;
+}
+
+inline void png_put_be32(std::uint8_t* dst, std::uint32_t v) {
+    dst[0] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+    dst[1] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    dst[2] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    dst[3] = static_cast<std::uint8_t>(v & 0xFFu);
+}
+
+inline bool png_write_chunk(FILE* f, const char type[4], const std::uint8_t* data, std::size_t len) {
+    std::uint8_t hdr[8];
+    png_put_be32(hdr, static_cast<std::uint32_t>(len));
+    hdr[4] = static_cast<std::uint8_t>(type[0]);
+    hdr[5] = static_cast<std::uint8_t>(type[1]);
+    hdr[6] = static_cast<std::uint8_t>(type[2]);
+    hdr[7] = static_cast<std::uint8_t>(type[3]);
+    if (std::fwrite(hdr, 1, 8, f) != 8) return false;
+    if (len && std::fwrite(data, 1, len, f) != len) return false;
+    std::uint32_t crc = 0xFFFFFFFFu;
+    crc = png_crc32_update(crc, hdr + 4, 4);
+    if (len) crc = png_crc32_update(crc, data, len);
+    std::uint8_t crc_bytes[4];
+    png_put_be32(crc_bytes, ~crc);
+    return std::fwrite(crc_bytes, 1, 4, f) == 4;
+}
+
+inline bool write_png_from_rgba(const std::string& path, const std::vector<std::uint8_t>& rgba,
+                                int width, int height, bool alpha_gray, bool bottom_up) {
+    if (width <= 0 || height <= 0 || rgba.size() < std::size_t(width) * height * 4) return false;
+    const std::size_t bpp = alpha_gray ? 1u : 3u;
+    const std::size_t stride = 1u + std::size_t(width) * bpp;
+    std::vector<std::uint8_t> raw(stride * std::size_t(height));
+    std::uint32_t s1 = 1u, s2 = 0u;
+    for (int y = 0; y < height; ++y) {
+        const int sy = bottom_up ? (height - 1 - y) : y;
+        const std::uint8_t* src = rgba.data() + std::size_t(sy) * width * 4;
+        std::uint8_t* dst = raw.data() + std::size_t(y) * stride;
+        dst[0] = 0; // filter: None
+        if (alpha_gray) {
+            for (int x = 0; x < width; ++x) dst[1 + x] = src[x * 4 + 3];
+        } else {
+            for (int x = 0; x < width; ++x) {
+                dst[1 + x * 3 + 0] = src[x * 4 + 0];
+                dst[1 + x * 3 + 1] = src[x * 4 + 1];
+                dst[1 + x * 3 + 2] = src[x * 4 + 2];
+            }
+        }
+        for (std::size_t i = 0; i < stride; ++i) {
+            s1 += dst[i];
+            if (s1 >= 65521u) s1 -= 65521u;
+            s2 += s1;
+            if (s2 >= 65521u) s2 -= 65521u;
+        }
+    }
+
+    // Stored zlib stream (RFC 1950 + RFC 1951): no external zlib dependency required.
+    constexpr std::size_t kMaxBlock = 65535u;
+    const std::size_t blocks = (raw.size() + kMaxBlock - 1u) / kMaxBlock;
+    std::vector<std::uint8_t> zbuf;
+    zbuf.reserve(2u + blocks * 5u + raw.size() + 4u);
+    zbuf.push_back(0x78u);
+    zbuf.push_back(0x01u);
+    std::size_t pos = 0;
+    while (pos < raw.size()) {
+        const std::size_t n = std::min(kMaxBlock, raw.size() - pos);
+        const bool last = (pos + n == raw.size());
+        zbuf.push_back(last ? 0x01u : 0x00u);
+        zbuf.push_back(static_cast<std::uint8_t>(n & 0xFFu));
+        zbuf.push_back(static_cast<std::uint8_t>((n >> 8) & 0xFFu));
+        const std::size_t nlen = (~n) & 0xFFFFu;
+        zbuf.push_back(static_cast<std::uint8_t>(nlen & 0xFFu));
+        zbuf.push_back(static_cast<std::uint8_t>((nlen >> 8) & 0xFFu));
+        zbuf.insert(zbuf.end(), raw.data() + pos, raw.data() + pos + n);
+        pos += n;
+    }
+    std::uint8_t adler[4];
+    png_put_be32(adler, (s2 << 16) | s1);
+    zbuf.insert(zbuf.end(), adler, adler + 4);
+
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    static const std::uint8_t sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    std::uint8_t ihdr[13];
+    png_put_be32(ihdr + 0, static_cast<std::uint32_t>(width));
+    png_put_be32(ihdr + 4, static_cast<std::uint32_t>(height));
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = alpha_gray ? 0 : 2; // grayscale or RGB
+    ihdr[10] = 0; // compression
+    ihdr[11] = 0; // filter
+    ihdr[12] = 0; // interlace
+    const bool ok = (std::fwrite(sig, 1, 8, f) == 8) &&
+                    png_write_chunk(f, "IHDR", ihdr, sizeof ihdr) &&
+                    png_write_chunk(f, "IDAT", zbuf.data(), zbuf.size()) &&
+                    png_write_chunk(f, "IEND", nullptr, 0);
+    return (std::fflush(f) == 0) && (std::fclose(f) == 0) && ok;
+}
+
+inline bool write_topdown_png(const std::string& path, const std::vector<std::uint8_t>& rgba,
+                              int width, int height, bool alpha_gray) {
+    return write_png_from_rgba(path, rgba, width, height, alpha_gray, false);
+}
+
+inline bool write_bottomup_png(const std::string& path, const std::vector<std::uint8_t>& rgba,
+                               int width, int height) {
+    return write_png_from_rgba(path, rgba, width, height, false, true);
+}
+
 inline std::vector<std::uint8_t> crop_bottomup_to_topdown(const std::vector<std::uint8_t>& efb,
                                                           int efb_w, int efb_h,
                                                           int x, int y, int w, int h) {

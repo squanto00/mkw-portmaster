@@ -58,9 +58,9 @@ On launch, a fullscreen menu opens before the game boots:
 - **Play Mario Kart Wii** (`RMCE01`) — start the game immediately.
 - **Retro Rewind** — placeholder (`COMING SOON`; not implemented yet).
 - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
-- **Licenses** — rename occupied `saves/nand/data/rksys.dat` license slots with uppercase/lowercase (`abc`/`ABC`) OSK support, syncing the linked Mii name in `saves/nand/menu/FaceLib/RFL_DB.dat` (creating a valid database and regular Mii entry if missing or if the slot points to a built-in Guest Mii). Validated by magic/CRC with one-time `.bak` backups and atomic writes.
+- **Licenses & Import Mii** — rename occupied `saves/nand/data/rksys.dat` license slots with uppercase/lowercase (`abc`/`ABC`) OSK support, syncing the linked Mii name in `saves/nand/menu/FaceLib/RFL_DB.dat` (creating a valid database and regular Mii entry if missing or if the slot points to a built-in Guest Mii). Use **Import Mii** to drop your own `.mii`/`.mae`/`.miigx`/`.rcd` (74-byte), `.rsd` (76-byte CRC-16), or full `RFL_DB.dat` (779,968-byte) files into `ports/mkw/saves/miis/` and import them (even before creating a save; `L/R` optionally links a single Mii to License Slot 1–4). Validated by magic/CRC with one-time `.bak` backups and atomic writes.
 - **Prebuild Shaders** — compiles every listed shader in `cache/programs.list` (and any shipped `programs.list`) behind a progress bar before launching the game, then returns to the Launcher with a summary.
-- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Shader Mode (`BACKGROUND` / `SYNC (NO SKIP)`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/` + EFB-copy register log), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
+- **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Shader Mode (`BACKGROUND` / `SYNC (NO SKIP)`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/` PNGs + EFB-copy / Mii portrait-pass register log), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
 - **Check Updates** — runs inside the Launcher with three pit-stop status frames (`READY, SET, GO! CHECK GITHUB`, `OH NO! THERE IS A CRASH!`, `CLEAR TO LEAVE THE PITSTOP!`), verifies the SHA-256 digest and zip integrity, updates program files + `Mario Kart Wii.sh` in place while preserving `baserom/`, `saves/`, `cache/`, `controls.cfg`, `launcher.cfg`, `mkw.env`, and logs, then relaunches cleanly.
 - **Input Test** — live readout of every button, trigger, and stick axis (hold mapped **Back** or **Start** for 0.6 s to return).
 
@@ -79,7 +79,7 @@ On launch, a fullscreen menu opens before the game boots:
    - `export MKW_DRAW_RATE=30` — cap rendered frames to 30 fps while keeping full-rate simulation.
    - `export MKW_EFB_HEIGHT=456` — switch EFB height from 480 to 456.
    - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
-   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PPMs and stats into `ports/mkw/saves/diag/`.
+   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus EFB-copy and Mii portrait-pass register logs in `log.txt`).
    - `export GCRT_IOS_TRACE=1` — log every Wii IOS call (essential for debugging boot hangs!).
    - `export GCBE_IO_LOG=1` — log hardware register accesses.
 3. Deleting `ports/mkw/cache/` forces a clean retranslation and shader rebuild.

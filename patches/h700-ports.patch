@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..32a7513 100644
+index 29d7e49..8039e40 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -197,18 +197,18 @@ index 29d7e49..32a7513 100644
 +            const unsigned idx = ++diag_index_;
 +            char prefix[256];
 +            std::snprintf(prefix, sizeof prefix, "%s/copy_%02u", copy_diag_dir.c_str(), idx);
-+            diag::write_topdown_ppm(std::string(prefix) + "_efb_rgb.ppm", diag_efb_crop, plan.width, plan.height, false);
-+            diag::write_topdown_ppm(std::string(prefix) + "_efb_a.ppm", diag_efb_crop, plan.width, plan.height, true);
-+            write_ppm(std::string(prefix) + "_full_efb.ppm", diag_full_efb, 640, efb_height_);
++            diag::write_topdown_png(std::string(prefix) + "_efb_rgb.png", diag_efb_crop, plan.width, plan.height, false);
++            diag::write_topdown_png(std::string(prefix) + "_efb_a.png", diag_efb_crop, plan.width, plan.height, true);
++            diag::write_bottomup_png(std::string(prefix) + "_full_efb.png", diag_full_efb, 640, efb_height_);
 +
 +            std::vector<std::uint8_t> out_rgba;
 +            std::string out_summary = "decode_failed";
 +            if (required <= cap && diag::decode_copy_tiles(plan.format, phys(address), required,
 +                                                           plan.destination_width(), plan.destination_height(),
 +                                                           plan.stride, out_rgba)) {
-+                diag::write_topdown_ppm(std::string(prefix) + "_out_rgb.ppm", out_rgba,
++                diag::write_topdown_png(std::string(prefix) + "_out_rgb.png", out_rgba,
 +                                        plan.destination_width(), plan.destination_height(), false);
-+                diag::write_topdown_ppm(std::string(prefix) + "_out_a.ppm", out_rgba,
++                diag::write_topdown_png(std::string(prefix) + "_out_a.png", out_rgba,
 +                                        plan.destination_width(), plan.destination_height(), true);
 +                out_summary = diag::format_stats(diag::compute_rgba_stats(out_rgba));
 +            }
@@ -730,10 +730,68 @@ index 8b1d225..f1c60b8 100644
          }
          set_cpu_fifo_write(wptr | wrap);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..143e044 100644
+index 94daa7b..ac953b6 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-@@ -186,7 +186,21 @@ struct Sink final : sg::CommandSink {
+@@ -2,6 +2,7 @@
+ #include "gcrt/runtime.hpp"
+ #include "gcrt/sampler.hpp"
+ 
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -130,6 +131,49 @@ struct Sink final : sg::CommandSink {
+                 }
+             }
+         }
++        if (log_copies) {
++            auto xf_float = [&](std::uint16_t reg) {
++                const std::uint32_t w = state.xf(reg);
++                float f = 0.0f;
++                std::memcpy(&f, &w, 4);
++                return f;
++            };
++            const float vw = std::fabs(xf_float(0x101a)) * 2.0f;
++            const float vh = std::fabs(xf_float(0x101b)) * 2.0f;
++            auto near_dim = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
++            if ((near_dim(vw, 64.0f) && near_dim(vh, 64.0f)) ||
++                (near_dim(vw, 96.0f) && near_dim(vh, 96.0f)) ||
++                (near_dim(vw, 192.0f) && near_dim(vh, 192.0f))) {
++                static std::map<std::string, unsigned> portrait_seen;
++                if (portrait_seen.size() < 40) {
++                    const int vwi = int(vw + 0.5f), vhi = int(vh + 0.5f);
++                    const std::uint32_t bp00 = state.bp(0x00), bp40 = state.bp(0x40), bp41 = state.bp(0x41);
++                    const std::uint32_t bp43 = state.bp(0x43), bpf3 = state.bp(0xf3);
++                    char pkey[256];
++                    std::snprintf(pkey, sizeof pkey, "%dx%d %06x %06x %06x %06x %06x %06x:%06x %06x:%06x %06x:%06x %06x:%06x",
++                                  vwi, vhi, bp00, bp40, bp41, bp43, bpf3,
++                                  state.bp(0x88), state.bp(0x94), state.bp(0x89), state.bp(0x95),
++                                  state.bp(0x8a), state.bp(0x96), state.bp(0x8b), state.bp(0x97));
++                    if (!portrait_seen[pkey]++) {
++                        const float ox = xf_float(0x101d) - 342.0f;
++                        const float oy = xf_float(0x101e) - 342.0f;
++                        log("gx: portrait %dx%d vp(%.1f,%.1f %.1f,%.1f) prim=%u stages=%u texgens=%u cull=%u bp00=%06x bp40=%06x bp41=%06x bp43=%06x bpF3=%06x\n",
++                            vwi, vhi, ox, oy, vw, vh, static_cast<unsigned>(d.primitive),
++                            ((bp00 >> 10) & 15u) + 1u, bp00 & 15u, (bp00 >> 14) & 3u,
++                            bp00, bp40, bp41, bp43, bpf3);
++                        for (unsigned m = 0; m < 4; ++m) {
++                            const std::uint32_t img3 = state.bp(static_cast<std::uint8_t>(0x94 + m));
++                            const std::uint32_t addr = (img3 & 0x00FFFFFFu) << 5;
++                            log("  pmap %u: addr=%08x image0=%06x mode0=%06x tlut=%06x texgen=%08x\n",
++                                m, addr, state.bp(static_cast<std::uint8_t>(0x88 + m)),
++                                state.bp(static_cast<std::uint8_t>(0x80 + m)),
++                                state.bp(static_cast<std::uint8_t>(0x98 + m)),
++                                state.xf(static_cast<std::uint16_t>(0x1040 + m)));
++                        }
++                    }
++                }
++            }
++        }
+         if (renderer && !skip_draws && rate.drawing) renderer->draw(state, d, memory);
+         return true;
+     }
+@@ -186,7 +230,21 @@ struct Sink final : sg::CommandSink {
              ++stats.texture_copies;
              // The SDK selects the Z24 pixel format just for depth copies.
              bool depth = (state.bp(0x43) & 7) == 3;
@@ -756,7 +814,7 @@ index 94daa7b..143e044 100644
              static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
              static std::map<std::uint64_t, unsigned> seen;
              if (log_copies) copy_targets[destination] = plan.format;
-@@ -194,6 +208,17 @@ struct Sink final : sg::CommandSink {
+@@ -194,6 +252,17 @@ struct Sink final : sg::CommandSink {
                  log("gx: texture copy to %08x format %u depth %d half %d rect %d,%d %dx%d stride %zu clear %d filter %d,%d,%d\n",
                      destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height, plan.stride,
                      clear, plan.filter[0], plan.filter[1], plan.filter[2]);
@@ -774,7 +832,7 @@ index 94daa7b..143e044 100644
              if (renderer) renderer->texture_copy(plan, destination);
          }
      }
-@@ -261,6 +286,9 @@ struct Backend final : GxBackend {
+@@ -261,6 +330,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
@@ -1369,7 +1427,7 @@ index 5013df0..8339ee0 100644
                  }
              }
 diff --git a/engine/starlet/src/gx/gles/renderer.cpp b/engine/starlet/src/gx/gles/renderer.cpp
-index d39f240..c731fa9 100644
+index d39f240..79a2d3f 100644
 --- a/engine/starlet/src/gx/gles/renderer.cpp
 +++ b/engine/starlet/src/gx/gles/renderer.cpp
 @@ -291,17 +291,30 @@ struct GlesRenderer::Impl {
@@ -1624,7 +1682,34 @@ index d39f240..c731fa9 100644
          glViewport(0,0,render_width,render_height); scissor(r);
          // Mali's r20p0 driver clears under a scissor test with a draw that loads the rest of the pass first.
          if (whole) glDisable(GL_SCISSOR_TEST); else glEnable(GL_SCISSOR_TEST);
-@@ -2831,7 +2864,7 @@ void GlesRenderer::Impl::submit(const DrawPacket& packet,const GlesDrawPipeline&
+@@ -2727,17 +2760,23 @@ void GlesRenderer::Impl::clear_efb_now(const EfbClear& operation, bool waited) {
+         glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE); glDisable(GL_RASTERIZER_DISCARD);
+         glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE);
+         glClearDepthf(operation.depth/16777215.0f);
+-        glColorMask(operation.color_write,operation.color_write,operation.color_write,operation.alpha_write || (format_change && !operation.rgba6));
++        const bool force_opaque = format_change && !operation.rgba6 &&
++            (operation.color_write || !(g.direct && g.limits.direct.shading == DirectShading::fast));
++        glColorMask(operation.color_write,operation.color_write,operation.color_write,operation.alpha_write || force_opaque);
+         const bool constant = std::all_of(operation.tile.begin(),operation.tile.end(),
+             [&](const auto& c){return c==operation.tile[0];});
+         const auto& s = operation.strip_rectangle;
+         if (s.width && s.height && !constant) throw std::runtime_error("patterned EFB clears below the frame are not implemented");
+         if (constant) {
+             const auto& c=operation.tile[0];glClearColor(c[0]/255.0f,c[1]/255.0f,c[2]/255.0f,c[3]/255.0f);
+-            glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
++            const GLbitfield clear_mask =
++                ((operation.color_write || operation.alpha_write || force_opaque) ? GL_COLOR_BUFFER_BIT : 0u) |
++                (operation.depth_write ? GL_DEPTH_BUFFER_BIT : 0u);
++            if (clear_mask) glClear(clear_mask);
+             if (s.width && s.height) {
+                 glBindFramebuffer(GL_FRAMEBUFFER,g.strip_framebuffer); glEnable(GL_SCISSOR_TEST); scissor(s);
+-                glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT); glBindFramebuffer(GL_FRAMEBUFFER,g.framebuffer);
++                if (clear_mask) glClear(clear_mask);
++                glBindFramebuffer(GL_FRAMEBUFFER,g.framebuffer);
+             }
+             gl_check("MainLoop constant EFB clear");if (!waited) g.rgba6=operation.rgba6;return;
+         }
+@@ -2831,7 +2870,7 @@ void GlesRenderer::Impl::submit(const DrawPacket& packet,const GlesDrawPipeline&
                  glUniform4f(program.sampler_lod[i].location,lod[0],lod[1],lod[2],lod[3]);
          }
          g.bind_textures(packet);
@@ -1633,7 +1718,7 @@ index d39f240..c731fa9 100644
          glViewport(vp.x, vp.y, vp.width, vp.height); glEnable(GL_SCISSOR_TEST); glScissor(sc.x, sc.y, sc.width, sc.height);
          glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_CULL_FACE); glDisable(GL_DITHER);
          glDisable(GL_STENCIL_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE);
-@@ -3494,7 +3527,7 @@ int GlesRenderer::Impl::snapshot(const EfbRegion& requested, int scale) {
+@@ -3494,7 +3533,7 @@ int GlesRenderer::Impl::snapshot(const EfbRegion& requested, int scale) {
              }
              // Callbacks read single pixels from the readback a frame later, when the pack
              // has long retired, instead of waiting for it now.
@@ -1642,7 +1727,7 @@ index d39f240..c731fa9 100644
              if (!snapshot.pack) {
                  glGenBuffers(1, &snapshot.pack); glBindBuffer(GL_PIXEL_PACK_BUFFER, snapshot.pack);
                  glBufferData(GL_PIXEL_PACK_BUFFER, g.snapshot_bytes(scale), nullptr, GL_STREAM_READ);
-@@ -3817,7 +3850,9 @@ bool GlesRenderer::depth_readback_value(int handle, int x, int y, std::uint32_t&
+@@ -3817,7 +3856,9 @@ bool GlesRenderer::depth_readback_value(int handle, int x, int y, std::uint32_t&
          return false;
      const auto& d = g.depth_readbacks[std::size_t(handle)];
      if (!d.ready()) return false;
@@ -1653,7 +1738,7 @@ index d39f240..c731fa9 100644
      return true;
  }
  void GlesRenderer::wait_depth_readback(int handle) {
-@@ -3894,7 +3929,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
+@@ -3894,7 +3935,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
              try {
                  settle_strip();
                  copy_surface();
@@ -1662,7 +1747,7 @@ index d39f240..c731fa9 100644
                  glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); glPixelStorei(GL_PACK_ALIGNMENT, 1);
                  glPixelStorei(GL_PACK_ROW_LENGTH, 0); glPixelStorei(GL_PACK_SKIP_ROWS, 0); glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
                  read_efb_pixels(0, 0, efb_width, efb_strip_height, live_strip_depth.data());
-@@ -3908,6 +3943,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
+@@ -3908,6 +3949,7 @@ std::uint32_t GlesRenderer::Impl::peek_strip(int x, int y, bool color) {
  }
  std::vector<std::uint8_t> GlesRenderer::readback() {
      auto& g = *impl_; g.require_ready();

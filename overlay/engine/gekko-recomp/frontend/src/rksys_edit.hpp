@@ -57,4 +57,36 @@ bool rename_rksys_license(RksysFile& file, int slot_index, const std::string& ne
 bool rename_rksys_license(RksysFile& file, int slot_index, const std::string& new_name,
                           const std::string& saves_dir, std::string& rfl_note, std::string& error);
 
+enum class MiiImportKind {
+    unknown,
+    rcd_74,  // 74-byte raw Wii Mii_data (.mii, .mae, .miigx, .rcd, .bin)
+    rsd_76,  // 76-byte Wii Mii_data + BE CRC-16/XMODEM (.rsd, etc.)
+    rfl_db,  // 779,968-byte RFL_DB.dat database dump
+};
+
+struct MiiImportEntry {
+    std::string path;
+    std::string filename;
+    MiiImportKind kind = MiiImportKind::unknown;
+    bool valid = false;
+    bool has_non_ascii = false;
+    std::string mii_name;
+    int db_mii_count = 0;
+    std::string detail;
+    std::uint32_t avatar_id = 0;
+    std::uint32_t client_id = 0;
+};
+
+// User Mii import drop folder: <saves_dir>/miis (protected from updater overwrites).
+std::string get_mii_import_dir(const std::string& saves_dir);
+
+// Ensures <saves_dir>/miis exists and lists supported Mii files (.mii/.mae/.miigx/.rcd/.rsd/.dat/.bin).
+std::vector<MiiImportEntry> scan_mii_imports(const std::string& saves_dir);
+
+// Imports a Mii file into saves/nand/menu/FaceLib/RFL_DB.dat (with one-time .bak + atomic write).
+// For single 74/76-byte Miis, if link_slot is 0..3 and rksys_opt has that occupied slot loaded,
+// also links that license slot to the imported Mii's avatar_id, client_id, and name.
+bool import_mii_entry(const MiiImportEntry& entry, const std::string& saves_dir,
+                      int link_slot, RksysFile* rksys_opt, std::string& summary, std::string& error);
+
 } // namespace gcrt

@@ -1,8 +1,11 @@
 #include "rksys_edit.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -454,6 +457,360 @@ bool rename_rksys_license(RksysFile& file, int slot_index, const std::string& ra
 
     file.data = std::move(updated);
     parse_slots(file);
+    return true;
+}
+
+namespace {
+
+std::string lower_ext(const std::string& name) {
+    const std::size_t dot = name.find_last_of('.');
+    if (dot == std::string::npos) return {};
+    std::string ext = name.substr(dot);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return ext;
+}
+
+bool is_mii_candidate_ext(const std::string& name) {
+    const std::string ext = lower_ext(name);
+    return ext == ".mii" || ext == ".mae" || ext == ".miigx" ||
+           ext == ".rcd" || ext == ".rsd" || ext == ".dat" || ext == ".bin";
+}
+
+void decode_utf16be_name(const std::uint8_t* ptr, std::string& out, bool& has_non_ascii) {
+    out.clear();
+    has_non_ascii = false;
+    for (std::size_t c = 0; c < kMiiNameUnits; ++c) {
+        const std::uint16_t u = read_be16(ptr + c * 2);
+        if (u == 0) break;
+        if (u >= 0x20 && u <= 0x7E) {
+            out.push_back(static_cast<char>(u));
+        } else {
+            has_non_ascii = true;
+            out.push_back('?');
+        }
+    }
+}
+
+bool read_file_bytes(const std::string& path, std::vector<std::uint8_t>& out, std::size_t max_bytes, std::string& error) {
+    out.clear();
+    struct stat st{};
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+        error = "file not found";
+        return false;
+    }
+    if (st.st_size <= 0 || static_cast<std::size_t>(st.st_size) > max_bytes) {
+        error = "unexpected file size (" + std::to_string(st.st_size) + " B)";
+        return false;
+    }
+    const std::size_t sz = static_cast<std::size_t>(st.st_size);
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) {
+        error = "cannot open file";
+        return false;
+    }
+    out.resize(sz);
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(sz));
+    if (in.gcount() != static_cast<std::streamsize>(sz)) {
+        out.clear();
+        error = "short read";
+        return false;
+    }
+    return true;
+}
+
+int count_rfl_db_miis(const std::vector<std::uint8_t>& db) {
+    int count = 0;
+    for (std::size_t i = 0; i < kRflEntries; ++i) {
+        const std::uint8_t* ent = db.data() + kRflEntryOffset + i * kRflEntrySize;
+        if ((ent[0] & 0x80u) != 0) continue;
+        const std::uint32_t eid = read_be32(ent + 0x18);
+        if (eid != 0 || ent[0x02] != 0 || ent[0x03] != 0) ++count;
+    }
+    return count;
+}
+
+bool parse_mii_bytes(const std::vector<std::uint8_t>& buf, MiiImportEntry& out) {
+    out.kind = MiiImportKind::unknown;
+    out.valid = false;
+    out.has_non_ascii = false;
+    out.mii_name.clear();
+    out.db_mii_count = 0;
+    out.avatar_id = 0;
+    out.client_id = 0;
+
+    if (buf.size() == kRflSize) {
+        out.kind = MiiImportKind::rfl_db;
+        if (std::memcmp(buf.data(), "RNOD", 4) != 0) {
+            out.detail = "BAD RNOD MAGIC";
+            return false;
+        }
+        if (read_be16(buf.data() + kRflCrc16Offset) != rfl_crc16(buf.data(), kRflCrc16Offset)) {
+            out.detail = "BAD RFL_DB CRC-16";
+            return false;
+        }
+        out.db_mii_count = count_rfl_db_miis(buf);
+        out.detail = "DB: " + std::to_string(out.db_mii_count) + " MIIS";
+        out.valid = true;
+        return true;
+    }
+    if (buf.size() == kRflEntrySize || buf.size() == kRflEntrySize + 2) {
+        if (buf.size() == kRflEntrySize + 2) {
+            out.kind = MiiImportKind::rsd_76;
+            const std::uint16_t stored = read_be16(buf.data() + kRflEntrySize);
+            const std::uint16_t computed = rfl_crc16(buf.data(), kRflEntrySize);
+            if (stored != computed) {
+                out.detail = "BAD RSD CRC-16";
+                return false;
+            }
+        } else {
+            out.kind = MiiImportKind::rcd_74;
+        }
+        bool any_nonzero = false;
+        for (std::size_t i = 0; i < kRflEntrySize; ++i) {
+            if (buf[i] != 0) { any_nonzero = true; break; }
+        }
+        if (!any_nonzero) {
+            out.detail = "EMPTY MII FILE";
+            return false;
+        }
+        if ((buf[0] & 0x80u) != 0) {
+            out.detail = "INVALID FLAG SET";
+            return false;
+        }
+        decode_utf16be_name(buf.data() + 0x02, out.mii_name, out.has_non_ascii);
+        out.avatar_id = read_be32(buf.data() + 0x18);
+        out.client_id = read_be32(buf.data() + 0x1C);
+        out.detail = (out.kind == MiiImportKind::rsd_76) ? "76B RSD" : "74B MII";
+        out.valid = true;
+        return true;
+    }
+    out.detail = "SIZE " + std::to_string(buf.size()) + "B (74/76B)";
+    return false;
+}
+
+bool save_rfl_db_atomic(const std::string& rfl_path, const std::vector<std::uint8_t>& db, std::string& error) {
+    if (!make_parent_dirs(rfl_path)) {
+        error = "cannot create FaceLib dir";
+        return false;
+    }
+    if (file_exists(rfl_path)) {
+        const std::string bak_path = rfl_path + ".bak";
+        if (!file_exists(bak_path)) {
+            std::vector<std::uint8_t> old_db;
+            std::string read_err;
+            if (!read_file_bytes(rfl_path, old_db, kRflSize + 1, read_err)) {
+                error = "backup read failed: " + read_err;
+                return false;
+            }
+            if (!write_all_sync(bak_path, old_db, error)) {
+                return false;
+            }
+        }
+    }
+    const std::string tmp_path = rfl_path + ".tmp";
+    if (!write_all_sync(tmp_path, db, error)) return false;
+    if (std::rename(tmp_path.c_str(), rfl_path.c_str()) != 0) {
+        std::remove(tmp_path.c_str());
+        error = "failed replacing RFL_DB.dat: " + std::string(std::strerror(errno));
+        return false;
+    }
+    return true;
+}
+
+std::uint32_t allocate_unique_avatar_id(const std::vector<std::uint8_t>& db, std::uint32_t client_id) {
+    std::uint32_t candidate = 0x80100001u;
+    for (unsigned tries = 0; tries < 256; ++tries) {
+        bool used = false;
+        for (std::size_t i = 0; i < kRflEntries; ++i) {
+            const std::uint8_t* ent = db.data() + kRflEntryOffset + i * kRflEntrySize;
+            if (read_be32(ent + 0x18) == candidate && read_be32(ent + 0x1C) == client_id) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) return candidate;
+        candidate = 0x80000000u | ((candidate + 1u) & 0x1FFFFFFFu);
+    }
+    return candidate;
+}
+
+} // namespace
+
+std::string get_mii_import_dir(const std::string& saves_dir) {
+    if (saves_dir.empty()) return {};
+    return saves_dir + "/miis";
+}
+
+std::vector<MiiImportEntry> scan_mii_imports(const std::string& saves_dir) {
+    std::vector<MiiImportEntry> entries;
+    const std::string dir_path = get_mii_import_dir(saves_dir);
+    if (dir_path.empty()) return entries;
+    make_parent_dirs(dir_path + "/.keep");
+
+    DIR* dp = ::opendir(dir_path.c_str());
+    if (!dp) return entries;
+    while (struct dirent* de = ::readdir(dp)) {
+        const std::string name = de->d_name;
+        if (name.empty() || name[0] == '.') continue;
+        if (!is_mii_candidate_ext(name)) continue;
+        const std::string full = dir_path + "/" + name;
+        struct stat st{};
+        if (::stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+
+        MiiImportEntry item;
+        item.path = full;
+        item.filename = name;
+        if (static_cast<std::size_t>(st.st_size) == kRflSize ||
+            static_cast<std::size_t>(st.st_size) == kRflEntrySize ||
+            static_cast<std::size_t>(st.st_size) == kRflEntrySize + 2) {
+            std::vector<std::uint8_t> buf;
+            std::string err;
+            if (read_file_bytes(full, buf, kRflSize, err)) {
+                parse_mii_bytes(buf, item);
+            } else {
+                item.detail = "READ ERROR";
+            }
+        } else {
+            item.detail = "SIZE " + std::to_string(st.st_size) + "B (74/76B)";
+        }
+        entries.push_back(std::move(item));
+    }
+    ::closedir(dp);
+    std::sort(entries.begin(), entries.end(), [](const MiiImportEntry& a, const MiiImportEntry& b) {
+        if (a.valid != b.valid) return a.valid > b.valid;
+        return a.filename < b.filename;
+    });
+    return entries;
+}
+
+bool import_mii_entry(const MiiImportEntry& entry, const std::string& saves_dir,
+                      int link_slot, RksysFile* rksys_opt, std::string& summary, std::string& error) {
+    summary.clear();
+    error.clear();
+    if (saves_dir.empty()) {
+        error = "saves directory unset";
+        return false;
+    }
+
+    std::vector<std::uint8_t> raw;
+    if (!read_file_bytes(entry.path, raw, kRflSize, error)) return false;
+
+    MiiImportEntry parsed;
+    if (!parse_mii_bytes(raw, parsed) || !parsed.valid) {
+        error = parsed.detail.empty() ? "invalid Mii file" : parsed.detail;
+        return false;
+    }
+
+    const std::string rfl_path = find_rfl_db_path(saves_dir);
+    if (parsed.kind == MiiImportKind::rfl_db) {
+        if (!save_rfl_db_atomic(rfl_path, raw, error)) return false;
+        summary = "REPLACED RFL_DB (" + std::to_string(parsed.db_mii_count) + " MIIS)";
+        return true;
+    }
+
+    // Load or initialize RFL_DB.dat.
+    std::vector<std::uint8_t> db;
+    if (file_exists(rfl_path)) {
+        if (!read_file_bytes(rfl_path, db, kRflSize, error) || db.size() != kRflSize) {
+            if (error.empty()) error = "existing RFL_DB.dat invalid size";
+            return false;
+        }
+        if (std::memcmp(db.data(), "RNOD", 4) != 0 ||
+            read_be16(db.data() + kRflCrc16Offset) != rfl_crc16(db.data(), kRflCrc16Offset)) {
+            error = "existing RFL_DB.dat checksum bad";
+            return false;
+        }
+    } else {
+        db.assign(kRflSize, 0);
+        std::memcpy(db.data(), "RNOD", 4);
+        db[kRflMarkerOffset] = 0x80;
+        std::memcpy(db.data() + kRflHeaderOffset, "RNHD", 4);
+        write_be32(db.data() + kRflHeaderOffset + 4, 0xFFFFFFFFu);
+    }
+
+    std::array<std::uint8_t, kRflEntrySize> rec{};
+    std::memcpy(rec.data(), raw.data(), kRflEntrySize);
+    std::uint32_t avatar_id = read_be32(rec.data() + 0x18);
+    std::uint32_t client_id = read_be32(rec.data() + 0x1C);
+    if (is_guest_or_empty_id(avatar_id, client_id)) {
+        client_id = kDefaultClientId;
+        avatar_id = allocate_unique_avatar_id(db, client_id);
+        write_be32(rec.data() + 0x18, avatar_id);
+        write_be32(rec.data() + 0x1C, client_id);
+    }
+
+    int match_idx = -1;
+    int empty_idx = -1;
+    for (std::size_t i = 0; i < kRflEntries; ++i) {
+        const std::uint8_t* ent = db.data() + kRflEntryOffset + i * kRflEntrySize;
+        const std::uint32_t eid = read_be32(ent + 0x18);
+        const std::uint32_t ecid = read_be32(ent + 0x1C);
+        if (match_idx < 0 && eid == avatar_id && ecid == client_id) {
+            match_idx = static_cast<int>(i);
+            break;
+        }
+        if (empty_idx < 0 && eid == 0 && ent[0x02] == 0 && ent[0x03] == 0) {
+            empty_idx = static_cast<int>(i);
+        }
+    }
+
+    int dest_idx = (match_idx >= 0) ? match_idx : empty_idx;
+    if (dest_idx < 0) {
+        error = "RFL_DB.dat is full (100 Miis)";
+        return false;
+    }
+    std::memcpy(db.data() + kRflEntryOffset + std::size_t(dest_idx) * kRflEntrySize, rec.data(), kRflEntrySize);
+    write_be16(db.data() + kRflCrc16Offset, rfl_crc16(db.data(), kRflCrc16Offset));
+    if (!save_rfl_db_atomic(rfl_path, db, error)) return false;
+
+    const std::string disp_name = parsed.mii_name.empty() ? "MII" : parsed.mii_name;
+    summary = (match_idx >= 0 ? "UPDATED " : "IMPORTED ") + disp_name;
+
+    if (link_slot >= 0 && link_slot < 4) {
+        if (!rksys_opt || rksys_opt->data.size() != kRksysSize) {
+            summary += " (NO RKSYS)";
+            return true;
+        }
+        if (!rksys_opt->slots[std::size_t(link_slot)].occupied) {
+            summary += " (SLOT EMPTY)";
+            return true;
+        }
+        if (std::memcmp(rksys_opt->data.data(), "RKSD0006", 8) != 0 ||
+            read_be32(rksys_opt->data.data() + kCrc32Offset) != rksys_crc32(rksys_opt->data.data(), kCrc32Offset)) {
+            error = "rksys.dat integrity check failed";
+            return false;
+        }
+        const std::string bak_path = rksys_opt->path + ".bak";
+        if (!file_exists(bak_path)) {
+            std::string bak_err;
+            if (!write_all_sync(bak_path, rksys_opt->data, bak_err)) {
+                error = "backup failed: " + bak_err;
+                return false;
+            }
+        }
+        std::vector<std::uint8_t> updated = rksys_opt->data;
+        std::uint8_t* blk = updated.data() + kLicenseBase + std::size_t(link_slot) * kLicenseStride;
+        bool has_name_bytes = false;
+        for (std::size_t i = 0; i < kMiiNameUnits * 2; ++i) {
+            if (rec[0x02 + i] != 0) { has_name_bytes = true; break; }
+        }
+        if (has_name_bytes) std::memcpy(blk + kMiiNameRel, rec.data() + 0x02, kMiiNameUnits * 2);
+        write_be32(blk + kAvatarIdRel, avatar_id);
+        write_be32(blk + kClientIdRel, client_id);
+        write_be32(updated.data() + kCrc32Offset, rksys_crc32(updated.data(), kCrc32Offset));
+        const std::string tmp_path = rksys_opt->path + ".tmp";
+        if (!write_all_sync(tmp_path, updated, error)) return false;
+        if (std::rename(tmp_path.c_str(), rksys_opt->path.c_str()) != 0) {
+            std::remove(tmp_path.c_str());
+            error = "failed replacing rksys.dat: " + std::string(std::strerror(errno));
+            return false;
+        }
+        rksys_opt->data = std::move(updated);
+        parse_slots(*rksys_opt);
+        summary += " -> SLOT " + std::to_string(link_slot + 1);
+    }
     return true;
 }
 

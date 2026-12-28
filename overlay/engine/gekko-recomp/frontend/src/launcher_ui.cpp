@@ -34,6 +34,7 @@ enum class Screen {
     controls,
     licenses,
     rename_license,
+    import_mii,
     settings,
     input_test,
     updating,
@@ -338,6 +339,11 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
     int osk_row = 0;
     int osk_col = 0;
     bool osk_lower = false;
+    std::vector<MiiImportEntry> mii_entries;
+    int mii_sel = 0;
+    int mii_scroll = 0;
+    int mii_link_slot = -1; // -1 = RFL_DB.dat only, 0..3 = also link to License 1..4
+    std::string mii_dir;
 
     bool binding = false;
     bool bind_wait_release = false;
@@ -627,7 +633,10 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             }
         } else if (screen == Screen::licenses) {
             const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
-            const int rows = (rksys_status == RksysStatus::ok) ? 5 : 1;
+            const bool has_save = (rksys_status == RksysStatus::ok);
+            const int import_row = has_save ? 4 : 0;
+            const int back_row = has_save ? 5 : 1;
+            const int rows = back_row + 1;
             if (dir != 0 && !wait_initial_release) {
                 if (dir != repeat_dir) {
                     repeat_dir = dir;
@@ -645,11 +654,20 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 wait_initial_release = true;
                 status.clear();
             } else if (press_confirm) {
-                if (rksys_status != RksysStatus::ok || lic_sel == 4) {
+                if (lic_sel == back_row) {
                     screen = Screen::home;
                     wait_initial_release = true;
                     status.clear();
-                } else if (rksys.slots[std::size_t(lic_sel)].occupied) {
+                } else if (lic_sel == import_row) {
+                    mii_dir = get_mii_import_dir(opts.saves_dir);
+                    mii_entries = scan_mii_imports(opts.saves_dir);
+                    mii_sel = 0;
+                    mii_scroll = 0;
+                    mii_link_slot = -1;
+                    screen = Screen::import_mii;
+                    wait_initial_release = true;
+                    status.clear();
+                } else if (has_save && rksys.slots[std::size_t(lic_sel)].occupied) {
                     edit_slot = lic_sel;
                     name_buf = rksys.slots[std::size_t(lic_sel)].name;
                     osk_row = 0;
@@ -733,6 +751,60 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     }
                 }
             }
+        } else if (screen == Screen::import_mii) {
+            const int rows = int(mii_entries.size()) + 1;
+            const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
+            if (dir != 0 && !wait_initial_release) {
+                if (dir != repeat_dir) {
+                    repeat_dir = dir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    mii_sel = (mii_sel + dir + rows) % rows;
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    mii_sel = (mii_sel + dir + rows) % rows;
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
+            if (lr != 0) {
+                // Cycle -1 (RFL_DB ONLY) -> 0..3 (LINK SLOT 1..4) -> -1
+                int idx = mii_link_slot + 1;
+                idx = (idx + lr + 5) % 5;
+                mii_link_slot = idx - 1;
+                status.clear();
+            }
+            if (press_back) {
+                screen = Screen::licenses;
+                wait_initial_release = true;
+                status.clear();
+            } else if (press_clear) {
+                mii_entries = scan_mii_imports(opts.saves_dir);
+                mii_sel = 0;
+                mii_scroll = 0;
+                set_status("SCANNED " + std::to_string(mii_entries.size()) + " FILE(S)", now, 1800000000ull);
+            } else if (press_confirm) {
+                if (mii_sel >= int(mii_entries.size())) {
+                    screen = Screen::licenses;
+                    wait_initial_release = true;
+                    status.clear();
+                } else {
+                    const MiiImportEntry& chosen = mii_entries[std::size_t(mii_sel)];
+                    if (!chosen.valid) {
+                        set_status(upper_trunc(chosen.detail, 40), now, 2500000000ull);
+                    } else {
+                        std::string summary, err;
+                        RksysFile* rptr = (rksys_status == RksysStatus::ok) ? &rksys : nullptr;
+                        if (import_mii_entry(chosen, opts.saves_dir, mii_link_slot, rptr, summary, err)) {
+                            say("Mii import: " + chosen.filename + " -> " + summary + "\n");
+                            set_status(upper_trunc(summary, 42), now, 3500000000ull);
+                        } else {
+                            say("Mii import failed (" + chosen.filename + "): " + err + "\n");
+                            set_status(upper_trunc("ERR: " + err, 42), now, 3500000000ull);
+                        }
+                    }
+                }
+            }
         } else if (screen == Screen::settings) {
             const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
             if (dir != 0 && !wait_initial_release) {
@@ -769,7 +841,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 } else if (row == kSetCopyDiag) {
                     set_draft.copy_diag = !set_draft.copy_diag;
                     if (set_draft.copy_diag)
-                        set_status("DUMPS COPY PPMS TO SAVES/DIAG", now, 2400000000ull);
+                        set_status("DUMPS COPY PNGS TO SAVES/DIAG", now, 2400000000ull);
                 } else if (row == kSetIosTrace) set_draft.ios_trace = !set_draft.ios_trace;
                 else if (row == kSetShowLauncher) set_draft.show_launcher = !set_draft.show_launcher;
             };
@@ -889,6 +961,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             else if (screen == Screen::controls) title_txt += "CONTROLS & REMAP";
             else if (screen == Screen::licenses) title_txt += "LICENSES";
             else if (screen == Screen::rename_license) title_txt += "RENAME LICENSE";
+            else if (screen == Screen::import_mii) title_txt += "IMPORT MII";
             else if (screen == Screen::settings) title_txt += "SETTINGS";
             else if (screen == Screen::updating) title_txt += "PITSTOP UPDATE";
             else title_txt += "INPUT TEST";
@@ -919,9 +992,11 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else if (screen == Screen::controls) {
                 legend = c_lbl + ":EDIT " + y_lbl + ":CLR L/R:ADJ " + s_lbl + ":SAVE " + b_lbl + ":BACK";
             } else if (screen == Screen::licenses) {
-                legend = c_lbl + ":RENAME  " + b_lbl + ":BACK";
+                legend = c_lbl + ":SELECT  " + b_lbl + ":BACK";
             } else if (screen == Screen::rename_license) {
                 legend = c_lbl + ":ADD " + y_lbl + ":DEL " + s_lbl + ":SAVE " + b_lbl + ":BACK";
+            } else if (screen == Screen::import_mii) {
+                legend = c_lbl + ":IMPORT L/R:TARGET " + y_lbl + ":RESCAN " + b_lbl + ":BACK";
             } else if (screen == Screen::settings) {
                 legend = c_lbl + "/L/R:CHG  " + s_lbl + ":SAVE  " + b_lbl + ":BACK";
             } else {
@@ -965,7 +1040,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     play_badge.c_str(),
                     "COMING SOON",
                     "REMAP BUTTONS",
-                    "RENAME + MII DB",
+                    "RENAME + MIIS",
                     shader_badge.c_str(),
                     "RES / FPS / SHADER",
                     update_badge.c_str(),
@@ -1076,16 +1151,30 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 if (rksys_status != RksysStatus::ok) {
                     push_text(verts, card_x + float(scale) * 6.0f, body_top + ch + float(scale) * 14.0f, scale,
                               upper_trunc(rksys_err, 46), {1.0f, 0.56f, 0.45f, 1.0f});
-                    const float ry = body_top + 2.0f * ch + float(scale) * 24.0f;
                     const float rh = ch + float(scale) * 10.0f;
-                    push_quad(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh, {0.15f, 0.34f, 0.56f, 1.0f});
-                    push_border(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh, float(scale), {0.42f, 0.76f, 1.0f, 1.0f});
-                    push_text(verts, card_x + float(scale) * 12.0f, ry + (rh - ch) * 0.5f, scale, "> BACK", {1.0f, 1.0f, 1.0f, 1.0f});
-                } else {
-                    const float list_top = body_top + ch + float(scale) * 12.0f;
                     const float row_gap = float(scale) * 4.0f;
-                    const float row_h = std::min(ch + float(scale) * 11.0f, (body_h - ch - float(scale) * 18.0f) / 5.0f - row_gap);
-                    for (int i = 0; i < 5; ++i) {
+                    const float y0 = body_top + 2.0f * ch + float(scale) * 24.0f;
+                    for (int i = 0; i < 2; ++i) {
+                        const float ry = y0 + float(i) * (rh + row_gap);
+                        const bool sel = (i == lic_sel);
+                        push_quad(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh,
+                                  sel ? Color{0.15f, 0.34f, 0.56f, 1.0f} : Color{0.09f, 0.12f, 0.18f, 1.0f});
+                        push_border(verts, card_x + float(scale) * 6.0f, ry, card_w - float(scale) * 12.0f, rh, float(scale),
+                                    sel ? Color{0.42f, 0.76f, 1.0f, 1.0f} : Color{0.18f, 0.24f, 0.34f, 1.0f});
+                        const std::string left = (i == 0) ? "IMPORT MII (.MII/.MAE/.DAT)" : "BACK";
+                        const std::string right = (i == 0) ? "SAVES/MIIS/" : "HOME";
+                        const Color vc = (i == 0) ? Color{0.48f, 0.94f, 0.60f, 1.0f} : Color{0.58f, 0.84f, 1.0f, 1.0f};
+                        const float ty = ry + (rh - ch) * 0.5f;
+                        push_text(verts, card_x + float(scale) * 12.0f, ty, scale, (sel ? "> " : "  ") + left,
+                                  sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f});
+                        const float rx = card_x + card_w - float(right.size()) * cw - float(scale) * 12.0f;
+                        push_text(verts, rx, ty, scale, right, vc);
+                    }
+                } else {
+                    const float list_top = body_top + ch + float(scale) * 11.0f;
+                    const float row_gap = float(scale) * 3.0f;
+                    const float row_h = std::min(ch + float(scale) * 10.0f, (body_h - ch - float(scale) * 20.0f) / 6.0f - row_gap);
+                    for (int i = 0; i < 6; ++i) {
                         const float ry = list_top + float(i) * (row_h + row_gap);
                         const bool sel = (i == lic_sel);
                         const bool occupied = (i < 4) && rksys.slots[std::size_t(i)].occupied;
@@ -1103,6 +1192,10 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                             } else {
                                 right = "EMPTY";
                             }
+                        } else if (i == 4) {
+                            left = "IMPORT MII (.MII/.MAE/.DAT)";
+                            right = "SAVES/MIIS/";
+                            vc = Color{0.48f, 0.94f, 0.60f, 1.0f};
                         } else {
                             left = "BACK";
                             right = "HOME";
@@ -1189,6 +1282,92 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     push_text(verts, box_x, body_top + body_h - ch - float(scale) * 3.0f, scale,
                               "NOTE: NON-ASCII CHARS SHOWN AS ?", {0.96f, 0.72f, 0.36f, 1.0f});
                 }
+            } else if (screen == Screen::import_mii) {
+                push_quad(verts, card_x, body_top, card_w, body_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, body_top, card_w, body_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+
+                const std::string target_lbl = (mii_link_slot < 0)
+                    ? "TARGET: RFL_DB ONLY"
+                    : ("TARGET: LINK SLOT " + std::to_string(mii_link_slot + 1));
+                const Color target_c = (mii_link_slot < 0)
+                    ? Color{0.58f, 0.84f, 1.0f, 1.0f}
+                    : Color{0.98f, 0.86f, 0.38f, 1.0f};
+                const float hdr_y = body_top + float(scale) * 5.0f;
+                const std::size_t dir_max = std::max<std::size_t>(16, std::size_t((card_w - float(target_lbl.size() + 4) * cw) / cw));
+                push_text(verts, card_x + float(scale) * 6.0f, hdr_y, scale,
+                          upper_trunc("DIR: " + (mii_dir.empty() ? "SAVES/MIIS" : mii_dir), dir_max),
+                          {0.58f, 0.72f, 0.88f, 1.0f});
+                push_text(verts, card_x + card_w - float(target_lbl.size()) * cw - float(scale) * 6.0f,
+                          hdr_y, scale, target_lbl, target_c);
+
+                const float list_top = body_top + ch + float(scale) * 12.0f;
+                const float list_h = body_h - 2.0f * ch - float(scale) * 20.0f;
+                const float row_gap = float(scale) * 2.5f;
+                const float row_h = ch + float(scale) * 7.0f;
+
+                if (mii_entries.empty()) {
+                    const std::string empty1 = "NO MII FILES FOUND IN SAVES/MIIS/";
+                    const std::string empty2 = "COPY .MII .MAE .MIIGX .RSD OR RFL_DB.DAT";
+                    const std::string empty3 = "THEN PRESS " + y_lbl + " TO RESCAN";
+                    push_text(verts, card_x + float(scale) * 8.0f, list_top + float(scale) * 4.0f, scale,
+                              empty1, {0.96f, 0.76f, 0.38f, 1.0f});
+                    push_text(verts, card_x + float(scale) * 8.0f, list_top + ch + float(scale) * 10.0f, scale,
+                              empty2, {0.74f, 0.82f, 0.92f, 1.0f});
+                    push_text(verts, card_x + float(scale) * 8.0f, list_top + 2.0f * ch + float(scale) * 16.0f, scale,
+                              empty3, {0.58f, 0.80f, 0.98f, 1.0f});
+
+                    const float by = list_top + 3.0f * ch + float(scale) * 26.0f;
+                    push_quad(verts, card_x + float(scale) * 4.0f, by, card_w - float(scale) * 8.0f, row_h,
+                              {0.15f, 0.34f, 0.56f, 1.0f});
+                    push_border(verts, card_x + float(scale) * 4.0f, by, card_w - float(scale) * 8.0f, row_h,
+                                float(scale), {0.42f, 0.76f, 1.0f, 1.0f});
+                    push_text(verts, card_x + float(scale) * 10.0f, by + (row_h - ch) * 0.5f, scale,
+                              "> BACK", {1.0f, 1.0f, 1.0f, 1.0f});
+                } else {
+                    const int total_rows = int(mii_entries.size()) + 1;
+                    const int visible = std::max(3, int(list_h / (row_h + row_gap)));
+                    if (mii_sel < mii_scroll) mii_scroll = mii_sel;
+                    if (mii_sel >= mii_scroll + visible) mii_scroll = mii_sel - visible + 1;
+                    mii_scroll = std::clamp(mii_scroll, 0, std::max(0, total_rows - visible));
+
+                    if (mii_scroll > 0)
+                        push_text(verts, card_x + card_w - cw * 3.0f, list_top - ch * 0.2f, scale, "^", {0.55f, 0.80f, 1.0f, 1.0f});
+                    if (mii_scroll + visible < total_rows)
+                        push_text(verts, card_x + card_w - cw * 3.0f, list_top + list_h - ch, scale, "v", {0.55f, 0.80f, 1.0f, 1.0f});
+
+                    for (int v = 0; v < visible && mii_scroll + v < total_rows; ++v) {
+                        const int i = mii_scroll + v;
+                        const float ry = list_top + float(v) * (row_h + row_gap);
+                        const bool sel = (i == mii_sel);
+                        push_quad(verts, card_x + float(scale) * 4.0f, ry, card_w - float(scale) * 8.0f, row_h,
+                                  sel ? Color{0.15f, 0.34f, 0.56f, 1.0f} : Color{0.09f, 0.12f, 0.18f, 1.0f});
+                        push_border(verts, card_x + float(scale) * 4.0f, ry, card_w - float(scale) * 8.0f, row_h, float(scale),
+                                    sel ? Color{0.42f, 0.76f, 1.0f, 1.0f} : Color{0.18f, 0.24f, 0.34f, 1.0f});
+                        std::string left, right;
+                        Color vc{0.48f, 0.94f, 0.60f, 1.0f};
+                        if (i < int(mii_entries.size())) {
+                            const MiiImportEntry& e = mii_entries[std::size_t(i)];
+                            if (e.valid && !e.mii_name.empty()) left = e.mii_name + " (" + e.filename + ")";
+                            else left = e.filename;
+                            right = upper_trunc(e.detail, 20);
+                            if (!e.valid) vc = {1.0f, 0.52f, 0.42f, 1.0f};
+                            else if (e.kind == MiiImportKind::rfl_db) vc = {0.98f, 0.84f, 0.40f, 1.0f};
+                        } else {
+                            left = "BACK";
+                            right = "LICENSES";
+                            vc = {0.58f, 0.84f, 1.0f, 1.0f};
+                        }
+                        const std::size_t left_max = std::max<std::size_t>(12, std::size_t((card_w - float(right.size() + 6) * cw) / cw));
+                        const float ty = ry + (row_h - ch) * 0.5f;
+                        push_text(verts, card_x + float(scale) * 9.0f, ty, scale,
+                                  (sel ? "> " : "  ") + upper_trunc(left, left_max),
+                                  sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f});
+                        const float rx = card_x + card_w - float(right.size()) * cw - float(scale) * 10.0f;
+                        push_text(verts, rx, ty, scale, right, vc);
+                    }
+                }
+                push_text(verts, card_x + float(scale) * 6.0f, body_top + body_h - ch - float(scale) * 4.0f, scale,
+                          "BACKS UP RFL_DB.DAT (.BAK) - L/R CYCLES SLOT LINK", {0.58f, 0.72f, 0.88f, 1.0f});
             } else if (screen == Screen::settings) {
                 const float row_gap = float(scale) * 2.0f;
                 const float row_h = std::min(ch + float(scale) * 7.0f, (body_h - float(scale) * 4.0f) / kSetCount - row_gap);
