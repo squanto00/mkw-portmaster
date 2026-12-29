@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta (`v0.1.0-beta.23`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded, **Exit to Launcher**, **minimap transparency fix**, **`Import Mii`**, and **4-region switching/booting across `RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`** verified on hardware), and **Check Updates** verified end-to-end (`v0.1.0-beta.20 → v0.1.0-beta.21`). `v0.1.0-beta.23` fixes a missing `WPAR` (`SPR 921`) write-gather pipe reset in `gekko-recomp` uncovered by `v0.1.0-beta.22`'s `rfl_diag` log (where `0..28` leftover `0x00` bytes were shifting `RFLiCharModelRes` display lists across all 4 regions). Keeps `rfl_diag.cpp` + opt-in `WPAR`/`PI_FIFO_WP` logging active under `copy_diag = on` for hardware confirmation. *(Host/CI-built; hardware verification of `v0.1.0-beta.23` pending.)*
+> **Status: Beta (`v0.1.0-beta.24`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded, **Exit to Launcher**, **minimap transparency fix**, **`Import Mii`**, **4-region switching/booting**, and **full Mii eyes/eyebrows/mouth across all 4 regions** (`RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`) verified on hardware in `v0.1.0-beta.23`!), and **Check Updates** verified end-to-end (`v0.1.0-beta.20 → v0.1.0-beta.21`). `v0.1.0-beta.24` removes the temporary `RMCE01` `rfl_diag.cpp`/`mkw_rmce01.cfg` and `WPAR`/`FIFO_WP` diagnostic logging, pulls in safe performance optimizations and optional spruceOS Mali library path support from [`luketucich/mkw-portmaster`](https://github.com/luketucich/mkw-portmaster) (`a34362e`, `f55cf0a`, `772b533`), and updates credits. *(Host/CI-built; hardware verification of `v0.1.0-beta.24` pending.)*
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (`RMCE01` USA, `RMCP01` PAL, `RMCJ01` NTSC-J, `RMCK01` NTSC-K)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -76,7 +76,7 @@ First launch of an uncached region takes ~25–60 s while `main.dol` and `Static
 
 | Device | SoC / GPU / RAM | CFW | Status |
 | --- | --- | --- | --- |
-| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, verifiable Grand Prix race (`36.0 fps` screenshot; `37.0–39.0 fps` steady warm cache, `59.9 fps` menus); all 4 regions (`RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`) verified booting |
+| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, verifiable Grand Prix race (`36.0 fps` screenshot; `37.0–39.0 fps` steady warm cache, `59.9 fps` menus); all 4 regions (`RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`) verified booting with full Mii faces |
 
 Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX, muOS) may also work with minor launcher adjustments — reports and PRs are welcome!
 
@@ -91,7 +91,7 @@ Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX,
 ## Roadmap
 
 - [x] Fix minimap opaque white-square alpha bug (`v0.1.0-beta.18`, verified on hardware and in `copy_diag #9`)
-- [ ] Fix missing 2D Mii eyes/eyebrows/mouth (`v0.1.0-beta.22` caught `0..28` leading `0x00` bytes shifting `RFLiCharModelRes` display lists across reloads; `v0.1.0-beta.23` implements the missing `WPAR`/`SPR 921` write-gather reset in `gekko-recomp`, pending hardware confirmation across all 4 regions)
+- [x] Fix missing 2D Mii eyes/eyebrows/mouth (`v0.1.0-beta.23` fixed missing `WPAR`/`SPR 921` write-gather reset in `gekko-recomp`; verified across all 4 regions on hardware: `USA 28/28/28`, `PAL 41/41/41`, `JPN 22/22/22`, `KOR 22/22/22`)
 - [ ] Bundle starter `programs.list` once uploaded from hardware testing
 - [ ] Collect & optimize in-race RK3566/Mali-G52 performance metrics (and revisit `1.5x` / `2x` scaling afterward)
 - [ ] **Retro Rewind** support (`Code.pul` static translation at `0x80394F60` / `0x81800000` + `RetroRewind6.xml` Riivolution overlays)
@@ -139,7 +139,7 @@ Licensed under the **GNU General Public License v3.0 (GPL-3.0)** — matching `h
 Big thanks to:
 - **Producdevity** — [`gekko-recomp`](https://github.com/Producdevity/gekko-recomp) & [`Starlet`](https://github.com/Producdevity/starlet)
 - **kirklandsig** — [`h700-ports`](https://github.com/kirklandsig/h700-ports) (base engine & frontend)
-- **luketucich** — [`mkw-portmaster`](https://github.com/luketucich/mkw-portmaster) (persistent Render Quality / `half_resolution` setting and BaseOS `glibc 2.35` / Clang 15 build + ARM64 smoke-test setup)
+- **luketucich** — [`mkw-portmaster`](https://github.com/luketucich/mkw-portmaster) (persistent Render Quality / `half_resolution` setting, BaseOS `glibc 2.35` / Clang 15 build + ARM64 smoke-test setup; `a34362e` GX worker `spare[8]` buffer recycling, conditional wake/unlock-before-notify, contiguous FIFO burst `memcpy` fast path, `pending.insert`, `ui_draw` run-merged text quads, `Canvas::ensure` VAO/VBO preservation, `Canvas::replay` + `GL_DRAW_FRAMEBUFFER` restore, and FPS overlay vertex reuse; `f55cf0a` `RMCE01` rev 0 ARM64 NEON `PSMTXCopy`/`PSMTXConcat`/`PSMTXMultVec` wraps, no-op DC/IC cache-loop wraps, and race-only `EGG::DrawPathBloom::DrawImpl` skip; `772b533` guarded optional spruceOS `/mnt/SDCARD/App/PyUI/dll-mali` `LD_LIBRARY_PATH` lookup)
 - **patchzyy** — [`WiiCompiled`](https://github.com/patchzyy/Wiicompiled) (`RMCE01` layout & offline IOS reference)
 - **Dolphin Emulator Project** — default `Data/Sys/Wii/shared2/wc24` bootstrap tree (`GPL-2.0-or-later`)
 - **Meta / Facebook** — [`zstd`](https://github.com/facebook/zstd) (`BSD-3-Clause`)

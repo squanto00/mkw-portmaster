@@ -33,10 +33,10 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..d70939c 100644
+index 29d7e49..8481bc3 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
-@@ -6,6 +6,13 @@
+@@ -6,6 +6,14 @@
  #include "gcrt/input.hpp"
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
@@ -45,12 +45,13 @@ index 29d7e49..d70939c 100644
 +#include "disc_catalog.hpp"
 +#include "launcher_cfg.hpp"
 +#include "launcher_ui.hpp"
++#include "mkw_fast.hpp"
 +#include "remap_ui.hpp"
 +#include "ui_draw.hpp"
  
  #include <SDL.h>
  #include <GLES3/gl31.h>
-@@ -43,6 +50,7 @@
+@@ -43,6 +51,7 @@
  #include <memory>
  #include <mutex>
  #include <pthread.h>
@@ -58,7 +59,7 @@ index 29d7e49..d70939c 100644
  #include <string>
  #include <sys/resource.h>
  #include <sys/stat.h>
-@@ -80,6 +88,44 @@ std::uint64_t process_cpu_ns() {
+@@ -80,6 +89,44 @@ std::uint64_t process_cpu_ns() {
  // CPU time spent in the GX backend, on whichever thread runs it.
  std::atomic<std::uint64_t> gx_cpu_ns{0};
  
@@ -92,8 +93,8 @@ index 29d7e49..d70939c 100644
 +    const ui::Color tc = rate >= 480 ? ui::Color{0.38f, 0.96f, 0.52f, 1.0f}
 +                       : rate >= 250 ? ui::Color{0.98f, 0.82f, 0.30f, 1.0f}
 +                                     : ui::Color{1.0f, 0.42f, 0.38f, 1.0f};
-+    std::vector<ui::Vertex> verts;
-+    verts.reserve(1024);
++    static std::vector<ui::Vertex> verts;
++    verts.clear();
 +    ui::push_quad(verts, bx, by, bw, bh, {0.04f, 0.06f, 0.10f, 0.78f});
 +    ui::push_border(verts, bx, by, bw, bh, float(scale) * 0.6f, {0.32f, 0.50f, 0.74f, 0.85f});
 +    ui::push_text(verts, bx + pad, by + pad, scale, label, tc);
@@ -103,7 +104,7 @@ index 29d7e49..d70939c 100644
  // The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
  // 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
  // guest has not within 500 ms; either saves the memory cards first.
-@@ -251,6 +297,12 @@ public:
+@@ -251,6 +298,12 @@ public:
      explicit StarletRenderer(sg::GlesRenderer& r, int efb_height) : r_(r), efb_height_(efb_height) {}
      // Development: GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
      std::string efb_dump;
@@ -116,7 +117,7 @@ index 29d7e49..d70939c 100644
      unsigned copies = 0;
      void draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
          try {
-@@ -262,6 +314,10 @@ public:
+@@ -262,6 +315,10 @@ public:
              const bool fatal_error = r_.failed();
              if (rejected_[e.what()]++ && !strict && !fatal_error) return;
              log("draw failed: %s\n", e.what());
@@ -127,7 +128,7 @@ index 29d7e49..d70939c 100644
              log("  xf channels %u: %08x %08x %08x %08x, texgens %u, normal mode %u, matrix %u\n", state.xf(0x1009),
                  state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
                  unsigned(d.layout.normal.mode), state.matrix_index(0));
-@@ -280,6 +336,14 @@ public:
+@@ -280,6 +337,14 @@ public:
              if (strict || fatal_error) throw;
          }
      }
@@ -142,7 +143,7 @@ index 29d7e49..d70939c 100644
      void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
          if (!efb_dump.empty() && ++copies % 120 == 0) {
              char name[64];
-@@ -287,12 +351,81 @@ public:
+@@ -287,12 +352,81 @@ public:
              write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
              log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
          }
@@ -228,7 +229,7 @@ index 29d7e49..d70939c 100644
      }
      std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
      int snapshot_efb() override { return r_.snapshot_efb(); }
-@@ -405,31 +538,11 @@ struct Pads {
+@@ -405,31 +539,11 @@ struct Pads {
      std::uint64_t start = now_ns();
  
      Controls controls = Controls::standard;
@@ -263,7 +264,7 @@ index 29d7e49..d70939c 100644
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +575,50 @@ struct Pads {
+@@ -462,15 +576,50 @@ struct Pads {
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -317,7 +318,7 @@ index 29d7e49..d70939c 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -568,21 +716,69 @@ void draw_progress(SDL_Window* window, double fraction) {
+@@ -568,21 +717,69 @@ void draw_progress(SDL_Window* window, double fraction) {
      SDL_GL_SwapWindow(window);
  }
  
@@ -391,7 +392,7 @@ index 29d7e49..d70939c 100644
      auto s = renderer.program_builder();
      while (s.running && !s.planned) {
          SDL_Delay(10);
-@@ -596,7 +792,16 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+@@ -596,7 +793,16 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
              draw_progress(window, double(s.finished) / double(s.to_build));
              SDL_Delay(30);
          }
@@ -409,7 +410,7 @@ index 29d7e49..d70939c 100644
      }
      renderer.build_programs_in_background();
  }
-@@ -604,7 +809,8 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+@@ -604,7 +810,8 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
  // The game's code from the player's disc: cache/<ID>.gcbe while it was made from this
  // disc's executable by this translator, otherwise translated now with a progress bar.
  bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
@@ -419,25 +420,29 @@ index 29d7e49..d70939c 100644
      const std::uint64_t opened = now_ns();
      std::array<std::uint8_t, 0x440> header;
      std::vector<std::uint8_t> dol;
-@@ -629,9 +835,17 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+@@ -629,14 +836,21 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
          error = std::string("this disc is not the one the port is made for, ") + game.disc_name;
          return false;
      }
 +    std::string config_path = game.config ? game.config : "";
-+    if (id == "RMCE01") {
-+        if (FILE* f = std::fopen("mkw_rmce01.cfg", "rb")) {
-+            std::fclose(f);
-+            config_path = "mkw_rmce01.cfg";
-+            log("%s: using %s for RMCE01 diagnostic wraps\n", game.title, config_path.c_str());
-+        }
-+    }
      std::vector<std::uint8_t> module_key = gcr::module_key(module_files);
++    const bool fast_math = mkw::fast::supports(id, header[7], digest) && !std::getenv("MKW_LEGACY_MATH");
++    if (fast_math) {
++        module_key.insert(module_key.end(), {'M', 'K', 'F', 1});
++        log("%s: RMCE01 ARM64 fast math enabled (set MKW_LEGACY_MATH=1 to disable, MKW_KEEP_BLOOM=1 to keep race bloom)\n", game.title);
++    }
      auto key = module_key;
 -    if (!gcbe::append_file_key(game.config ? game.config : "", key, error) ||
 +    if (!gcbe::append_file_key(config_path, key, error) ||
          !gcbe::append_file_key(game.symbols ? game.symbols : "", key, error)) return false;
      gcbe::source_sha1(dol, key, sha1);
      const std::string path = cache + "/" + id + ".gcbe";
+     const auto translate = [&](std::vector<std::uint8_t>& translated, std::string& failure) {
+         gcbe::Request request;
++        if (fast_math) mkw::fast::install(request.wraps);
+         if (!module_files.empty()) {
+             try {
+                 auto image = starlet::disc::open_disc_image(disc_path);
 @@ -650,7 +864,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
          request.dol_bytes = std::move(dol);
          request.module_key = std::move(module_key);
@@ -887,7 +892,7 @@ index b11655f..5d4d960 100644
 +
  } // namespace gcrt
 diff --git a/engine/gekko-recomp/runtime/src/cpu.cpp b/engine/gekko-recomp/runtime/src/cpu.cpp
-index 10f1daa..79bf91f 100644
+index 10f1daa..08487d2 100644
 --- a/engine/gekko-recomp/runtime/src/cpu.cpp
 +++ b/engine/gekko-recomp/runtime/src/cpu.cpp
 @@ -275,7 +275,9 @@ uint32_t gc_mfspr(gc_ctx*, uint32_t n) {
@@ -901,33 +906,67 @@ index 10f1daa..79bf91f 100644
      default: return sprs[n & 1023];
      }
  }
-@@ -290,6 +292,21 @@ void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
+@@ -290,6 +292,14 @@ void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
      case 22: write_dec(value); return;
      case 284: set_timebase((timebase() & 0xFFFFFFFF00000000ull) | value); return;
      case 285: set_timebase((timebase() & 0xFFFFFFFFull) | (std::uint64_t(value) << 32)); return;
-+    case 921: {
++    case 921:
 +        // Writing WPAR invalidates any partial burst (<32 bytes) still sitting in the
 +        // write-gather buffer. Complete 32-byte bursts would already have left the pipe
 +        // on hardware, so flush them first when GC_GATHER_BATCH > 32.
 +        if (gc_gp.fill >= 32) gc_gather_burst();
-+        static const bool log_wpar = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
-+        static unsigned wpar_logs = 0;
-+        if (log_wpar && wpar_logs < 24 && gc_gp.fill != 0) {
-+            ++wpar_logs;
-+            log("gcrt: WPAR reset val=%08x discarded %u pending bytes\n", value, gc_gp.fill);
-+        }
 +        gc_gp.fill = 0;
 +        sprs[921] = value & ~1u;
 +        return;
-+    }
      case 923:
          sprs[923] = value;
          if (value & 2) locked_cache_dma();
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
-index 8b1d225..3407c23 100644
+index 8b1d225..11a013b 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx.cpp
-@@ -254,15 +254,18 @@ struct Pipe final : GatherPipe {
+@@ -74,6 +74,10 @@ struct Worker {
+     std::mutex mutex;
+     std::condition_variable work, progress;
+     std::deque<Item> items;
++    // Hand consumed batches back to the producer under the existing queue lock.
++    // Bound retained memory and never recycle the bytes of an in-flight feed.
++    std::vector<std::uint8_t> spare[8];
++    std::size_t available = 0;
+     std::size_t queued = 0;
+     bool busy = false;
+     std::thread thread;
+@@ -99,6 +103,11 @@ struct Worker {
+                 {
+                     std::lock_guard<std::mutex> lock(mutex);
+                     queued -= item.bytes.size();
++                    if (!item.bytes.empty() && available < sizeof spare / sizeof spare[0] &&
++                        item.bytes.capacity() <= 2 * (kFeedThreshold + GC_GATHER_BATCH)) {
++                        item.bytes.clear();
++                        spare[available++].swap(item.bytes);
++                    }
+                     busy = false;
+                 }
+                 progress.notify_all();
+@@ -106,12 +115,15 @@ struct Worker {
+         });
+         thread.detach();
+     }
+-    void post(Item item) {
++    void post(Item item, std::vector<std::uint8_t>* refill = nullptr) {
+         std::unique_lock<std::mutex> lock(mutex);
+         progress.wait(lock, [this] { return queued < kQueueLimit; });
+         queued += item.bytes.size();
++        const bool wake = items.empty();
+         items.push_back(std::move(item));
+-        work.notify_one();
++        if (refill && available) refill->swap(spare[--available]);
++        lock.unlock();
++        if (wake) work.notify_one();
+     }
+     void drain() {
+         std::unique_lock<std::mutex> lock(mutex);
+@@ -254,17 +266,26 @@ struct Pipe final : GatherPipe {
      void set_cpu_fifo(std::uint32_t b, std::uint32_t e, std::uint32_t w) override {
          if (verbosity > 3 && b != base) log("gx: CPU FIFO base %08x end %08x write %08x (gather %zu)\n", b, e, w, gathered());
          if (tracing) trace('F', b, e, w, nullptr);
@@ -946,9 +985,18 @@ index 8b1d225..3407c23 100644
          const bool linked = cp.linked();
 +        const std::uint32_t wrap_bit = wii() ? 0x20000000u : 0x04000000u;
          if (observer) observer(bytes, 32 * count, linked);
-         for (std::size_t k = 0; k < count; ++k) {
+-        for (std::size_t k = 0; k < count; ++k) {
++        // The common case stays in a single mapped FIFO span. Leave the last
++        // burst, wrapping, tracing and unmapped writes on the original path.
++        if (!tracing && count && wptr >= 0x3100 && wptr < end &&
++            count <= (end - wptr) / 32 && phys_ok(wptr, 32 * count)) {
++            std::memcpy(phys(wptr), bytes, 32 * count);
++            wptr += 32 * count;
++        } else for (std::size_t k = 0; k < count; ++k) {
              const std::uint8_t* b = bytes + 32 * k;
-@@ -276,7 +279,7 @@ struct Pipe final : GatherPipe {
+             if (wptr < 0x3100) {
+                 static int reported = 0;
+@@ -276,7 +297,7 @@ struct Pipe final : GatherPipe {
              // The end register holds the address of the FIFO's last burst.
              if (end && wptr > end) {
                  wptr = base;
@@ -957,7 +1005,28 @@ index 8b1d225..3407c23 100644
              }
          }
          set_cpu_fifo_write(wptr | wrap);
-@@ -393,6 +396,8 @@ bool gx_busy() {
+@@ -284,9 +305,7 @@ struct Pipe final : GatherPipe {
+             cp.set_pair(0x34, wptr);
+             cp.set_pair(0x38, wptr);
+             cp.set_pair(0x30, 0);
+-            const std::size_t n = pending.size();
+-            pending.resize(n + 32 * count);
+-            std::memcpy(pending.data() + n, bytes, 32 * count);
++            if (count) pending.insert(pending.end(), bytes, bytes + 32 * count);
+             pending_end = wptr;
+             static const std::size_t threshold = std::getenv("GCRT_GX_EAGER") ? 32 : kFeedThreshold;
+             if (pending.size() >= threshold) gx_flush();
+@@ -372,8 +391,8 @@ void gx_flush() {
+         item.bytes.swap(pending);
+         item.fifo_end = pending_end;
+         item.epoch = gp_epoch.load(std::memory_order_relaxed);
++        worker->post(std::move(item), &pending);
+         pending.reserve(kFeedThreshold + GC_GATHER_BATCH);
+-        worker->post(std::move(item));
+     } else if (backend) {
+         std::vector<std::uint8_t> bytes;
+         bytes.swap(pending);
+@@ -393,6 +412,8 @@ bool gx_busy() {
      return !worker->items.empty() || worker->busy;
  }
  
@@ -1270,18 +1339,10 @@ index 94daa7b..cbaf91b 100644
      auto it = xfbs.find(address);
      if (it == xfbs.end()) return false;
 diff --git a/engine/gekko-recomp/runtime/src/io.cpp b/engine/gekko-recomp/runtime/src/io.cpp
-index 1e52139..d973746 100644
+index 1e52139..936a7dc 100644
 --- a/engine/gekko-recomp/runtime/src/io.cpp
 +++ b/engine/gekko-recomp/runtime/src/io.cpp
-@@ -3,6 +3,7 @@
- #include "gcrt/io.hpp"
- #include "gcrt/runtime.hpp"
- 
-+#include <cstdlib>
- #include <cstring>
- #include <vector>
- 
-@@ -33,12 +34,24 @@ struct ProcessorInterface final : Device {
+@@ -33,12 +33,14 @@ struct ProcessorInterface final : Device {
          }
      }
      void write32(std::uint32_t o, std::uint32_t v) override {
@@ -1295,17 +1356,7 @@ index 1e52139..d973746 100644
 -        case 0x14: fifo_write = v & 0x07FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
 +        case 0x0C: fifo_base = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
 +        case 0x10: fifo_end = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-+        case 0x14: {
-+            fifo_write = v & (addr_mask | wrap_bit);
-+            static const bool log_fifo = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
-+            static unsigned fifo_logs = 0;
-+            if (log_fifo && fifo_logs < 24 && gc_gp.fill != 0) {
-+                ++fifo_logs;
-+                log("pi: FIFO_WP=%08x with %u pending gather bytes\n", fifo_write, gc_gp.fill);
-+            }
-+            if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write);
-+            break;
-+        }
++        case 0x14: fifo_write = v & (addr_mask | wrap_bit); if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
          case 0x24: reset = v; break;
          default: break;
          }

@@ -138,10 +138,12 @@ void push_text(std::vector<Vertex>& verts, float x, float y, int scale, const st
         for (int ry = 0; ry < 7; ++ry) {
             const std::uint8_t bits = rows[ry];
             if (!bits) continue;
-            for (int rx = 0; rx < 5; ++rx) {
-                if ((bits >> (4 - rx)) & 1) {
-                    push_quad(verts, cx + rx * s, y + ry * s, s, s, c);
-                }
+            // One rectangle per contiguous run, with exactly the same pixel coverage.
+            for (int rx = 0; rx < 5;) {
+                if (!(bits & (16 >> rx))) { ++rx; continue; }
+                const int start = rx++;
+                while (rx < 5 && (bits & (16 >> rx))) ++rx;
+                push_quad(verts, cx + start * s, y + ry * s, (rx - start) * s, s, c);
             }
         }
         cx += 6.0f * s;
@@ -198,6 +200,9 @@ bool Canvas::ensure(const std::function<void(const char*)>& logger) {
     }
     program_ = prog;
     loc_screen_ = glGetUniformLocation(prog, "u_screen");
+    GLint previous_vao = 0, previous_vbo = 0;
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previous_vao);
+    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previous_vbo);
     glGenVertexArrays(1, &vao_);
     glGenBuffers(1, &vbo_);
     glBindVertexArray(vao_);
@@ -206,8 +211,8 @@ bool Canvas::ensure(const std::function<void(const char*)>& logger) {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(2 * sizeof(float)));
-    glBindVertexArray(0);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindVertexArray(previous_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, previous_vbo);
     ready_ = true;
     return true;
 }
@@ -220,12 +225,22 @@ void Canvas::destroy() {
     vao_ = 0;
     program_ = 0;
     loc_screen_ = -1;
+    buffered_ = 0;
     ready_ = false;
     failed_ = false;
 }
 
 void Canvas::flush(int width, int height, const std::vector<Vertex>& verts, bool clear_bg, const Color& bg) {
+    draw(width, height, &verts, clear_bg, bg);
+}
+
+void Canvas::replay(int width, int height) {
+    if (buffered_) draw(width, height, nullptr, false, {});
+}
+
+void Canvas::draw(int width, int height, const std::vector<Vertex>* verts, bool clear_bg, const Color& bg) {
     if (!ready_ || width <= 0 || height <= 0) return;
+    if (verts) buffered_ = GLsizei(verts->size());
 
     GLint prev_prog = 0, prev_vao = 0, prev_vbo = 0, prev_fbo = 0;
     GLint prev_viewport[4] = {};
@@ -249,7 +264,7 @@ void Canvas::flush(int width, int height, const std::vector<Vertex>& verts, bool
     const GLboolean prev_cull = glIsEnabled(GL_CULL_FACE);
     const GLboolean prev_scissor = glIsEnabled(GL_SCISSOR_TEST);
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glViewport(0, 0, width, height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -259,22 +274,24 @@ void Canvas::flush(int width, int height, const std::vector<Vertex>& verts, bool
         glClearColor(bg.r, bg.g, bg.b, bg.a);
         glClear(GL_COLOR_BUFFER_BIT);
     }
-    if (!verts.empty()) {
+    if (buffered_) {
         glEnable(GL_BLEND);
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         glUseProgram(program_);
         glUniform2f(loc_screen_, float(width), float(height));
         glBindVertexArray(vao_);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts.size() * sizeof(Vertex)), verts.data(), GL_STREAM_DRAW);
-        glDrawArrays(GL_TRIANGLES, 0, GLsizei(verts.size()));
+        if (verts) {
+            glBindBuffer(GL_ARRAY_BUFFER, vbo_);
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(verts->size() * sizeof(Vertex)), verts->data(), GL_STREAM_DRAW);
+        }
+        glDrawArrays(GL_TRIANGLES, 0, buffered_);
     }
 
     glUseProgram(prev_prog);
     glBindVertexArray(prev_vao);
     glBindBuffer(GL_ARRAY_BUFFER, prev_vbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_fbo);
     glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
     glColorMask(prev_mask[0], prev_mask[1], prev_mask[2], prev_mask[3]);
     glBlendEquationSeparate(prev_eq_rgb, prev_eq_a);

@@ -32,7 +32,12 @@ public:
     void flush(int width, int height, const std::vector<Vertex>& verts, bool clear_bg = false,
                const Color& bg = {0.04f, 0.06f, 0.10f, 1.0f});
 
+    // Redraw this canvas's most recent geometry without uploading a fresh buffer.
+    void replay(int width, int height);
+
 private:
+    void draw(int width, int height, const std::vector<Vertex>* verts, bool clear_bg, const Color& bg);
+    GLsizei buffered_ = 0;
     bool ready_ = false;
     bool failed_ = false;
     GLuint program_ = 0;

@@ -83,7 +83,9 @@ On launch, a fullscreen menu opens before the game boots:
    - `export MKW_DRAW_RATE=30` — cap rendered frames to 30 fps while keeping full-rate simulation.
    - `export MKW_EFB_HEIGHT=456` — switch EFB height from 480 to 456.
    - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
-   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus Mii draw/copy timeline, stamp-mismatch, `dma_diag`, and `RMCE01` `rfl_xlu` logs in `log.txt`).
+   - `export MKW_LEGACY_MATH=1` — disable `RMCE01` rev 0 ARM64 NEON fast math, no-op cache-loop wraps, and race-only bloom skip (retranslates `RMCE01.gcbe`).
+   - `export MKW_KEEP_BLOOM=1` — keep `EGG::DrawPathBloom::DrawImpl` enabled during races while retaining ARM64 fast math (`RMCE01` rev 0; no retranslation required).
+   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus Mii draw/copy timeline, stamp-mismatch, and `dma_diag` logs in `log.txt`).
    - `export GCRT_NO_STAMPS=1` — disable resident-copy RAM stamps (A/B diagnostic test for Mii/portrait `not-intact` fallbacks).
    - `export GCRT_NO_LIST_CACHE=1` — disable Starlet's GX display-list cache (A/B diagnostic test).
    - `export GCRT_GX_INLINE=1` / `export GCRT_GX_EAGER=1` — run GX decoding inline on the guest thread with 32-byte flushes to capture exact `mii_bt` guest call stacks.

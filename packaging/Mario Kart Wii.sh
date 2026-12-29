@@ -41,6 +41,11 @@ if [ -f "$GAMEDIR/mkw.env" ]; then
   source "$GAMEDIR/mkw.env"
 fi
 
+# Optional spruceOS controller-aware fbdev SDL library path (no-op on dArkOS/other CFWs).
+if [ -d /mnt/SDCARD/App/PyUI/dll-mali ]; then
+  export LD_LIBRARY_PATH="/mnt/SDCARD/App/PyUI/dll-mali${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
 LOG="$GAMEDIR/log.txt"
 if [ -s "$LOG" ]; then
   cp -f "$LOG" "$GAMEDIR/log.prev.txt" 2>/dev/null || true
