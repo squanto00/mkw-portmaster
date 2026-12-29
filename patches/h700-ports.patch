@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..e5aa672 100644
+index 29d7e49..fe66f3d 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -408,7 +408,35 @@ index 29d7e49..e5aa672 100644
      }
      renderer.build_programs_in_background();
  }
-@@ -706,6 +910,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -629,9 +833,17 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+         error = std::string("this disc is not the one the port is made for, ") + game.disc_name;
+         return false;
+     }
++    std::string config_path = game.config ? game.config : "";
++    if (id == "RMCE01") {
++        if (FILE* f = std::fopen("mkw_rmce01.cfg", "rb")) {
++            std::fclose(f);
++            config_path = "mkw_rmce01.cfg";
++            log("%s: using %s for RMCE01 diagnostic wraps\n", game.title, config_path.c_str());
++        }
++    }
+     std::vector<std::uint8_t> module_key = gcr::module_key(module_files);
+     auto key = module_key;
+-    if (!gcbe::append_file_key(game.config ? game.config : "", key, error) ||
++    if (!gcbe::append_file_key(config_path, key, error) ||
+         !gcbe::append_file_key(game.symbols ? game.symbols : "", key, error)) return false;
+     gcbe::source_sha1(dol, key, sha1);
+     const std::string path = cache + "/" + id + ".gcbe";
+@@ -650,7 +862,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+         request.dol_bytes = std::move(dol);
+         request.module_key = std::move(module_key);
+         if (game.symbols) request.symbols = game.symbols;
+-        if (game.config) request.config = game.config;
++        if (!config_path.empty()) request.config = config_path;
+         std::atomic<std::size_t> done{0}, total{1};
+         std::atomic<bool> finished{false};
+         bool ok = false;
+@@ -706,6 +918,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -419,7 +447,7 @@ index 29d7e49..e5aa672 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +923,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +931,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -429,7 +457,7 @@ index 29d7e49..e5aa672 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +943,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +951,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -437,7 +465,7 @@ index 29d7e49..e5aa672 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +954,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +962,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -476,7 +504,7 @@ index 29d7e49..e5aa672 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +1006,128 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1014,128 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -605,7 +633,7 @@ index 29d7e49..e5aa672 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,16 +1146,43 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,16 +1154,43 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -653,7 +681,7 @@ index 29d7e49..e5aa672 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1190,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1198,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -673,7 +701,7 @@ index 29d7e49..e5aa672 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1223,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1231,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -692,7 +720,7 @@ index 29d7e49..e5aa672 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1345,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1353,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -723,6 +751,28 @@ index f364282..ec8a191 100644
  // Runs a task on the backend's thread after the commands so far, without waiting.
  void gx_post(std::function<void()> task);
  // Runs a task on the backend's thread after the commands so far and waits for it.
+diff --git a/engine/gekko-recomp/runtime/include/gcrt/gx_starlet.hpp b/engine/gekko-recomp/runtime/include/gcrt/gx_starlet.hpp
+index b11655f..5d4d960 100644
+--- a/engine/gekko-recomp/runtime/include/gcrt/gx_starlet.hpp
++++ b/engine/gekko-recomp/runtime/include/gcrt/gx_starlet.hpp
+@@ -70,4 +70,17 @@ bool xfb_info(std::uint32_t address, int& width, int& height, std::size_t& strid
+ // draw rate the last drawn display copy's.
+ std::uint32_t shown_xfb(std::uint32_t address);
+ 
++// Atomic counters of Mii portrait/mask draws observed under GCRT_GX_LOGCOPIES.
++struct MiiDrawCounts {
++    std::uint64_t frame = 0;
++    std::uint64_t draws = 0;
++    std::uint64_t mask = 0;
++    std::uint64_t noseline = 0;
++    std::uint64_t glasses = 0;
++    std::uint32_t last_mask_addr = 0;
++    std::uint32_t last_noseline_addr = 0;
++    std::uint32_t last_glasses_addr = 0;
++};
++MiiDrawCounts mii_draw_counts();
++
+ } // namespace gcrt
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
 index 8b1d225..3407c23 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
@@ -767,18 +817,32 @@ index 8b1d225..3407c23 100644
      gx_flush();
      if (worker && !worker->on_worker()) worker->drain();
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..b97fe53 100644
+index 94daa7b..cbaf91b 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,8 @@
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
  
++#include <atomic>
 +#include <cmath>
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
-@@ -88,6 +89,31 @@ bool draw_requested = false;
+@@ -15,6 +17,12 @@ namespace {
+ namespace sg = starlet::gx;
+ 
+ GxStats stats;
++std::atomic<std::uint64_t> g_mii_mask_count{0};
++std::atomic<std::uint64_t> g_mii_noseline_count{0};
++std::atomic<std::uint64_t> g_mii_glasses_count{0};
++std::atomic<std::uint32_t> g_last_mask_addr{0};
++std::atomic<std::uint32_t> g_last_noseline_addr{0};
++std::atomic<std::uint32_t> g_last_glasses_addr{0};
+ 
+ struct Xfb {
+     int width = 0, height = 0;
+@@ -88,6 +96,31 @@ bool draw_requested = false;
  constexpr std::uint8_t kDrawPassBp = 0x7F;
  constexpr std::uint32_t kDrawPass = 0x445000;
  
@@ -810,7 +874,7 @@ index 94daa7b..b97fe53 100644
  struct Sink final : sg::CommandSink {
      GxRenderer* renderer = nullptr;
      bool skip_draws = false;
-@@ -97,6 +123,9 @@ struct Sink final : sg::CommandSink {
+@@ -97,6 +130,9 @@ struct Sink final : sg::CommandSink {
      DrawRate rate;
  
      std::map<std::uint32_t, unsigned> copy_targets;
@@ -820,7 +884,7 @@ index 94daa7b..b97fe53 100644
      bool draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
          ++stats.draws;
          static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
-@@ -130,6 +159,82 @@ struct Sink final : sg::CommandSink {
+@@ -130,6 +166,92 @@ struct Sink final : sg::CommandSink {
                  }
              }
          }
@@ -862,9 +926,19 @@ index 94daa7b..b97fe53 100644
 +                const std::uint32_t m0_img0 = state.bp(0x88);
 +                const std::uint32_t m0_addr = (state.bp(0x94) & 0x00FFFFFFu) << 5;
 +                const char* part = "OTHER";
-+                if (mask_map >= 0) part = "MASK";
-+                else if (m0_img0 == 0x00fc1fu) part = "NOSELINE";
-+                else if (m0_img0 == 0x20fc3fu) part = "GLASSES";
++                if (mask_map >= 0) {
++                    part = "MASK";
++                    g_last_mask_addr.store(mask_addr, std::memory_order_relaxed);
++                    g_mii_mask_count.fetch_add(1, std::memory_order_relaxed);
++                } else if (m0_img0 == 0x00fc1fu) {
++                    part = "NOSELINE";
++                    g_last_noseline_addr.store(m0_addr, std::memory_order_relaxed);
++                    g_mii_noseline_count.fetch_add(1, std::memory_order_relaxed);
++                } else if (m0_img0 == 0x20fc3fu) {
++                    part = "GLASSES";
++                    g_last_glasses_addr.store(m0_addr, std::memory_order_relaxed);
++                    g_mii_glasses_count.fetch_add(1, std::memory_order_relaxed);
++                }
 +                else if (m0_img0 == 0x607c1fu) part = "FACE";
 +                else if (m0_img0 == 0x51fc3fu) part = "HAIR";
 +                else if (m0_img0 == 0xe1fcffu) part = "CAP/BEARD";
@@ -903,7 +977,7 @@ index 94daa7b..b97fe53 100644
          if (renderer && !skip_draws && rate.drawing) renderer->draw(state, d, memory);
          return true;
      }
-@@ -148,14 +253,33 @@ struct Sink final : sg::CommandSink {
+@@ -148,14 +270,33 @@ struct Sink final : sg::CommandSink {
          return true;
      }
      bool bp_write(const sg::State& state, std::uint8_t address, std::uint32_t value) override {
@@ -937,7 +1011,7 @@ index 94daa7b..b97fe53 100644
              gx_token(static_cast<std::uint16_t>(value), address == 0x48);
              break;
          case 0x52:
-@@ -186,15 +310,75 @@ struct Sink final : sg::CommandSink {
+@@ -186,15 +327,75 @@ struct Sink final : sg::CommandSink {
              ++stats.texture_copies;
              // The SDK selects the Z24 pixel format just for depth copies.
              bool depth = (state.bp(0x43) & 7) == 3;
@@ -1015,7 +1089,7 @@ index 94daa7b..b97fe53 100644
          }
      }
  };
-@@ -261,6 +445,9 @@ struct Backend final : GxBackend {
+@@ -261,6 +462,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
@@ -1025,6 +1099,26 @@ index 94daa7b..b97fe53 100644
              fatal("GX stream: %s (chunk of %zu bytes, %llu bytes before)", s.message.c_str(), size,
                    static_cast<unsigned long long>(stats.bytes - size));
          }
+@@ -309,6 +513,19 @@ void request_draw_pass() { draw_requested = draw_gap_ns != 0; }
+ GxBackend* starlet_backend(GxRenderer* renderer, StarletOptions options) { return new Backend(renderer, options); }
+ const GxStats& gx_stats() { return stats; }
+ 
++MiiDrawCounts mii_draw_counts() {
++    MiiDrawCounts c;
++    c.frame = stats.display_copies;
++    c.draws = stats.draws;
++    c.mask = g_mii_mask_count.load(std::memory_order_relaxed);
++    c.noseline = g_mii_noseline_count.load(std::memory_order_relaxed);
++    c.glasses = g_mii_glasses_count.load(std::memory_order_relaxed);
++    c.last_mask_addr = g_last_mask_addr.load(std::memory_order_relaxed);
++    c.last_noseline_addr = g_last_noseline_addr.load(std::memory_order_relaxed);
++    c.last_glasses_addr = g_last_glasses_addr.load(std::memory_order_relaxed);
++    return c;
++}
++
+ bool xfb_info(std::uint32_t address, int& width, int& height, std::size_t& stride) {
+     auto it = xfbs.find(address);
+     if (it == xfbs.end()) return false;
 diff --git a/engine/gekko-recomp/runtime/src/io.cpp b/engine/gekko-recomp/runtime/src/io.cpp
 index 1e52139..936a7dc 100644
 --- a/engine/gekko-recomp/runtime/src/io.cpp
