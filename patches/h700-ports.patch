@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..0764818 100644
+index 29d7e49..e5aa672 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -605,7 +605,7 @@ index 29d7e49..0764818 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,16 +1146,37 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,16 +1146,43 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -626,14 +626,20 @@ index 29d7e49..0764818 100644
 +        const char* v = std::getenv("GCRT_NO_STAMPS");
 +        return v && *v && std::strcmp(v, "0") != 0;
 +    }();
-+    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu, shaders %s%s%s)\n",
++    const bool no_list_cache = [] {
++        const char* v = std::getenv("GCRT_NO_LIST_CACHE");
++        return v && *v && std::strcmp(v, "0") != 0;
++    }();
++    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu, shaders %s%s%s%s%s)\n",
 +        640 * limits.render_scale_num / limits.render_scale_den,
 +        efb_height * limits.render_scale_num / limits.render_scale_den,
 +        limits.render_scale_num, limits.render_scale_den,
 +        draw_rate, limits.queued_tasks,
 +        shader_sync_active ? "sync" : "bg",
 +        copy_sync_active ? ", copy_sync" : "",
-+        no_stamps ? ", stamps=off" : "");
++        no_stamps ? ", stamps=off" : "",
++        no_list_cache ? ", list_cache=off" : "",
++        std::getenv("GCRT_GX_INLINE") ? (std::getenv("GCRT_GX_EAGER") ? ", gx=inline+eager" : ", gx=inline") : "");
      // Recompiled code writes guest RAM without telling the renderer.
 -    limits.direct.stamp_resident_copies = true;
 +    limits.direct.stamp_resident_copies = !no_stamps;
@@ -647,7 +653,7 @@ index 29d7e49..0764818 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1184,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1190,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -667,7 +673,7 @@ index 29d7e49..0764818 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1217,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1223,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -686,7 +692,7 @@ index 29d7e49..0764818 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1339,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1345,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -705,8 +711,20 @@ index 29d7e49..0764818 100644
          if (now - stats.wall >= 5000000000ull) {
              if (paced) log("pacing: slowest frame %u fields (%.1f fps), %u of %u frames over 2 fields\n", slowest,
                             60.0 / std::max(1u, slowest), late, paced);
+diff --git a/engine/gekko-recomp/runtime/include/gcrt/gx.hpp b/engine/gekko-recomp/runtime/include/gcrt/gx.hpp
+index f364282..ec8a191 100644
+--- a/engine/gekko-recomp/runtime/include/gcrt/gx.hpp
++++ b/engine/gekko-recomp/runtime/include/gcrt/gx.hpp
+@@ -59,6 +59,7 @@ void gx_flush();
+ // Pushes and waits until the backend has consumed everything.
+ void gx_drain();
+ bool gx_busy();   // the GX thread has queued or running work
++bool gx_inline(); // true when running synchronously on the guest thread (no GX worker)
+ // Runs a task on the backend's thread after the commands so far, without waiting.
+ void gx_post(std::function<void()> task);
+ // Runs a task on the backend's thread after the commands so far and waits for it.
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
-index 8b1d225..f1c60b8 100644
+index 8b1d225..3407c23 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx.cpp
 @@ -254,15 +254,18 @@ struct Pipe final : GatherPipe {
@@ -739,8 +757,17 @@ index 8b1d225..f1c60b8 100644
              }
          }
          set_cpu_fifo_write(wptr | wrap);
+@@ -393,6 +396,8 @@ bool gx_busy() {
+     return !worker->items.empty() || worker->busy;
+ }
+ 
++bool gx_inline() { return worker == nullptr; }
++
+ void gx_drain() {
+     gx_flush();
+     if (worker && !worker->on_worker()) worker->drain();
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..b26b4cb 100644
+index 94daa7b..b97fe53 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 @@ -2,6 +2,7 @@
@@ -751,15 +778,49 @@ index 94daa7b..b26b4cb 100644
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
-@@ -97,6 +98,7 @@ struct Sink final : sg::CommandSink {
+@@ -88,6 +89,31 @@ bool draw_requested = false;
+ constexpr std::uint8_t kDrawPassBp = 0x7F;
+ constexpr std::uint32_t kDrawPass = 0x445000;
+ 
++void log_mii_guest_bt(const char* tag) {
++    if (!gx_inline()) return;
++    gc_ctx* c = current_context();
++    if (!c) return;
++    auto is_guest_stack = [](std::uint32_t va) {
++        const std::uint32_t hi = va >> 28;
++        return (hi == 8 || hi == 9 || hi == 0xc || hi == 0xd) && (va & 3u) == 0 && phys_ok(va, 8);
++    };
++    std::uint32_t sp = c->r[1];
++    std::string chain;
++    for (int i = 0; i < 10 && is_guest_stack(sp); ++i) {
++        const std::uint32_t next = read32(sp);
++        if (!next || next <= sp || next - sp > 0x10000u || !is_guest_stack(next)) break;
++        const std::uint32_t saved_lr = read32(next + 4);
++        char b[16];
++        std::snprintf(b, sizeof b, "%s%08x", chain.empty() ? "" : "<-", saved_lr);
++        chain += b;
++        sp = next;
++    }
++    log("  mii_bt[%s]: lr=%08x r3=%08x r4=%08x r5=%08x r6=%08x sp=%08x chain=%s\n",
++        tag, c->lr, c->r[3], c->r[4], c->r[5], c->r[6], c->r[1],
++        chain.empty() ? "-" : chain.c_str());
++    log_guest_stack(tag);
++}
++
+ struct Sink final : sg::CommandSink {
+     GxRenderer* renderer = nullptr;
+     bool skip_draws = false;
+@@ -97,6 +123,9 @@ struct Sink final : sg::CommandSink {
      DrawRate rate;
  
      std::map<std::uint32_t, unsigned> copy_targets;
 +    std::map<std::uint32_t, bool> mask_copies;
++    std::uint64_t last_mii_draw = 0;
++    bool saw_mii_activity = false;
      bool draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
          ++stats.draws;
          static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
-@@ -130,6 +132,68 @@ struct Sink final : sg::CommandSink {
+@@ -130,6 +159,82 @@ struct Sink final : sg::CommandSink {
                  }
              }
          }
@@ -782,7 +843,7 @@ index 94daa7b..b26b4cb 100644
 +                const unsigned base = (m < 4 ? 0x80 : 0xa0) + m % 4;
 +                const std::uint32_t img0 = state.bp(static_cast<std::uint8_t>(base + 8));
 +                const std::uint32_t addr = (state.bp(static_cast<std::uint8_t>(base + 20)) & 0x00FFFFFFu) << 5;
-+                if (img0 == 0x51fc7fu || mask_copies.count(addr)) {
++                if (mask_copies.count(addr) || (is_mii_vp && img0 == 0x51fc7fu)) {
 +                    mask_map = int(m);
 +                    mask_addr = addr;
 +                    mask_img0 = img0;
@@ -792,6 +853,12 @@ index 94daa7b..b26b4cb 100644
 +            if (is_mii_vp || mask_map >= 0) {
 +                static unsigned mii_lines = 0;
 +                static unsigned other_lines = 0;
++                static unsigned ext_mask_lines = 0;
++                static unsigned bt_draw_lines = 0;
++                if (is_mii_vp) {
++                    saw_mii_activity = true;
++                    last_mii_draw = stats.draws;
++                }
 +                const std::uint32_t m0_img0 = state.bp(0x88);
 +                const std::uint32_t m0_addr = (state.bp(0x94) & 0x00FFFFFFu) << 5;
 +                const char* part = "OTHER";
@@ -804,8 +871,10 @@ index 94daa7b..b26b4cb 100644
 +                else if (m0_img0 == 0xe00c03u) part = "NOSE";
 +                else if (m0_img0 == 0x517c5fu) part = "PORTRAIT";
 +                const bool is_other = (std::strcmp(part, "OTHER") == 0);
-+                if (mii_lines < 320 && (!is_other || other_lines < 40)) {
++                const bool ext_ok = is_mii_vp || ext_mask_lines < 40;
++                if (ext_ok && mii_lines < 600 && (!is_other || other_lines < 40)) {
 +                    ++mii_lines;
++                    if (!is_mii_vp) ++ext_mask_lines;
 +                    if (is_other) ++other_lines;
 +                    const float ox = xf_float(0x101d) - 342.0f;
 +                    const float oy = xf_float(0x101e) - 342.0f;
@@ -822,13 +891,53 @@ index 94daa7b..b26b4cb 100644
 +                        static_cast<unsigned>(d.primitive), static_cast<unsigned>(d.vertex_count),
 +                        (state.bp(0x00) >> 14) & 3u, part, use_m, use_addr, use_img,
 +                        state.bp(0x40), state.bp(0x41), state.bp(0xf3), state.bp(0xc0));
++                    if (is_mii_vp && bt_draw_lines < 120 &&
++                        (std::strcmp(part, "NOSE") == 0 || std::strcmp(part, "MASK") == 0 ||
++                         std::strcmp(part, "NOSELINE") == 0 || std::strcmp(part, "GLASSES") == 0)) {
++                        ++bt_draw_lines;
++                        log_mii_guest_bt(part);
++                    }
 +                }
 +            }
 +        }
          if (renderer && !skip_draws && rate.drawing) renderer->draw(state, d, memory);
          return true;
      }
-@@ -186,15 +250,68 @@ struct Sink final : sg::CommandSink {
+@@ -148,14 +253,33 @@ struct Sink final : sg::CommandSink {
+         return true;
+     }
+     bool bp_write(const sg::State& state, std::uint8_t address, std::uint32_t value) override {
++        static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
+         switch (address) {
+         case 0x45:
+             ++stats.draw_dones;
++            if (log_copies && saw_mii_activity && stats.draws <= last_mii_draw + 32) {
++                static unsigned mii_bp_lines = 0;
++                if (mii_bp_lines < 120) {
++                    ++mii_bp_lines;
++                    log("gx: mii_bp #%u f=%llu d=%llu reg=45 val=%06x\n",
++                        mii_bp_lines, static_cast<unsigned long long>(stats.display_copies),
++                        static_cast<unsigned long long>(stats.draws), value);
++                }
++            }
+             gx_draw_done();
+             break;
+         case 0x47:
+         case 0x48:
+             ++stats.tokens;
++            if (log_copies && saw_mii_activity && stats.draws <= last_mii_draw + 32) {
++                static unsigned mii_bp_lines = 0;
++                if (mii_bp_lines < 120) {
++                    ++mii_bp_lines;
++                    log("gx: mii_bp #%u f=%llu d=%llu reg=%02x val=%06x\n",
++                        mii_bp_lines, static_cast<unsigned long long>(stats.display_copies),
++                        static_cast<unsigned long long>(stats.draws), unsigned(address), value);
++                }
++            }
+             gx_token(static_cast<std::uint16_t>(value), address == 0x48);
+             break;
+         case 0x52:
+@@ -186,15 +310,75 @@ struct Sink final : sg::CommandSink {
              ++stats.texture_copies;
              // The SDK selects the Z24 pixel format just for depth copies.
              bool depth = (state.bp(0x43) & 7) == 3;
@@ -859,16 +968,23 @@ index 94daa7b..b26b4cb 100644
 +                     (plan.width == 96 && plan.height == 96) ||
 +                     (plan.width == 192 && plan.height == 192));
 +                if (is_mii_copy) {
++                    saw_mii_activity = true;
++                    last_mii_draw = stats.draws;
 +                    if (plan.width == 128 && plan.height == 128 && !plan.half_scale)
 +                        mask_copies[destination] = true;
 +                    static unsigned mii_copy_lines = 0;
-+                    if (mii_copy_lines < 120) {
++                    static unsigned bt_copy_lines = 0;
++                    if (mii_copy_lines < 240) {
 +                        ++mii_copy_lines;
 +                        log("gx: mii_copy #%u f=%llu d=%llu dst=%08x fmt=%u %dx%d half=%d out=%dx%d stride=%zu clr=%d\n",
 +                            mii_copy_lines, static_cast<unsigned long long>(stats.display_copies),
 +                            static_cast<unsigned long long>(stats.draws), destination,
 +                            plan.format, plan.width, plan.height, plan.half_scale ? 1 : 0,
 +                            plan.destination_width(), plan.destination_height(), plan.stride, clear ? 1 : 0);
++                        if (bt_copy_lines < 80) {
++                            ++bt_copy_lines;
++                            log_mii_guest_bt(plan.half_scale ? "copy_portrait" : "copy_mask");
++                        }
 +                    }
 +                }
 +            }
@@ -899,7 +1015,7 @@ index 94daa7b..b26b4cb 100644
          }
      }
  };
-@@ -261,6 +378,9 @@ struct Backend final : GxBackend {
+@@ -261,6 +445,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
@@ -1063,18 +1179,19 @@ index 5a5b9fd..cedb47e 100644
  }
  struct GlesRasterResult {
 diff --git a/engine/starlet/src/gx/decoder.cpp b/engine/starlet/src/gx/decoder.cpp
-index 58ae1b8..639afca 100644
+index 58ae1b8..6134418 100644
 --- a/engine/starlet/src/gx/decoder.cpp
 +++ b/engine/starlet/src/gx/decoder.cpp
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,8 @@
  #include <stdexcept>
  
  #include <algorithm>
 +#include <cstdio>
++#include <cstdlib>
  #include <cstring>
  #include <limits>
  #if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-@@ -46,15 +47,20 @@ bool supported_cp(std::uint8_t address) {
+@@ -46,15 +48,20 @@ bool supported_cp(std::uint8_t address) {
             (address >= 0x70 && address <= 0x97 && (address & 15) < 8) ||
             (address >= 0xa0 && address <= 0xbf);
  }
@@ -1097,7 +1214,7 @@ index 58ae1b8..639afca 100644
      default: return false;
      }
  }
-@@ -454,9 +460,9 @@ struct Decoder::ListCache {
+@@ -454,9 +461,9 @@ struct Decoder::ListCache {
                              rbytes > rem - consumed || consumed + rbytes > d.limits_.max_command_bytes)
                              break;
                          if (shape_run_arena.size() == run_first) {
@@ -1109,7 +1226,7 @@ index 58ae1b8..639afca 100644
                                                     static_cast<std::uint32_t>(consumed)});
                          total += count;
                          consumed += rbytes;
-@@ -464,7 +470,7 @@ struct Decoder::ListCache {
+@@ -464,7 +471,7 @@ struct Decoder::ListCache {
                  }
                  ShapeOp op{};
                  op.kind = ShapeOp::Kind::draw;
@@ -1118,7 +1235,19 @@ index 58ae1b8..639afca 100644
                  op.vat = vat;
                  op.matrix_bytes = cached.matrix_bytes;
                  op.vertex_count = vcount;
-@@ -767,7 +773,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
+@@ -604,6 +611,11 @@ void Decoder::clear_list_cache() {
+ }
+ 
+ std::uint64_t Decoder::list_epoch() {
++    static const bool disabled = [] {
++        const char* v = std::getenv("GCRT_NO_LIST_CACHE");
++        return v && *v && std::strcmp(v, "0") != 0;
++    }();
++    if (disabled) return 0;
+     const auto epoch = memory_.write_epoch();
+     if (list_cache_) {
+         // After tracking stops or wraps, a repeated number proves nothing
+@@ -767,7 +779,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
                          cache->apply_state(*this, *state_hit, budget);
                          return true;
                      }
@@ -1127,7 +1256,7 @@ index 58ae1b8..639afca 100644
                  }
                  state_hit->valid = false;
              }
-@@ -807,7 +813,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
+@@ -807,7 +819,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
                              cache->apply_state(*this, *compiled, budget);
                              return true;
                          }
@@ -1136,7 +1265,7 @@ index 58ae1b8..639afca 100644
                      }
                  }
                  if (auto* compiled = cache->try_compile_shape(*this, borrowed, address, true, id, epoch)) {
-@@ -815,7 +821,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
+@@ -815,7 +827,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
                  }
              }
          }
@@ -1145,7 +1274,7 @@ index 58ae1b8..639afca 100644
      }
      std::array<std::uint8_t, 512> stack_bytes;
      std::vector<std::uint8_t> heap_bytes;
-@@ -827,7 +833,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
+@@ -827,7 +839,7 @@ bool Decoder::execute_list(std::uint32_t address, std::size_t size, unsigned dep
      if (!read_memory(address, dst, size)) {
          return false;
      }
@@ -1154,7 +1283,7 @@ index 58ae1b8..639afca 100644
  }
  
  // NOP runs, plain BP and CP writes and XF matrix-memory writes, applied with the general
-@@ -1328,7 +1334,7 @@ void Decoder::apply_xf(std::size_t address, const std::uint8_t* words, std::size
+@@ -1328,7 +1340,7 @@ void Decoder::apply_xf(std::size_t address, const std::uint8_t* words, std::size
      if (register_changed) ++state_.xf_register_revision_;
  }
  
@@ -1163,7 +1292,7 @@ index 58ae1b8..639afca 100644
      // A host callback in a list may inject another CALL_DL. Keep both the work
      // and nesting limits of the enclosing call, including a caller-owned list.
      struct Scope {
-@@ -1338,21 +1344,68 @@ bool Decoder::parse_list(ByteView bytes, unsigned depth, Budget& budget) {
+@@ -1338,21 +1350,68 @@ bool Decoder::parse_list(ByteView bytes, unsigned depth, Budget& budget) {
      budget_ = &budget;
      budget.list_depth = depth;
      std::size_t offset = 0;
@@ -1235,7 +1364,7 @@ index 58ae1b8..639afca 100644
          offset += consumed;
      }
      return true;
-@@ -1501,15 +1554,21 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+@@ -1501,15 +1560,21 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
                      if ((next & 7) != (opcode & 7) || !triangles(next) || !count || total_verts + count > 0xffff ||
                          bytes > input.size - consumed || consumed + bytes > limits_.max_command_bytes)
                          break;
@@ -1260,7 +1389,7 @@ index 58ae1b8..639afca 100644
          return Parse::failed;
      }
      if (consumed > limits_.max_command_bytes) {
-@@ -1527,7 +1586,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+@@ -1527,7 +1592,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
      if (depth == 0) {
          budget.bytes += consumed;
      }
@@ -1269,7 +1398,7 @@ index 58ae1b8..639afca 100644
      bool ok = true;
      if (opcode == 0x08) {
          const auto address = input.data[1];
-@@ -1562,7 +1621,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
+@@ -1562,7 +1627,7 @@ Decoder::Parse Decoder::command(ByteView input, std::size_t& consumed, unsigned
          }
      } else if (layout) {
          Draw draw;

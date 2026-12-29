@@ -81,6 +81,8 @@ On launch, a fullscreen menu opens before the game boots:
    - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
    - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus Mii draw/copy timeline, stamp-mismatch, and `dma_diag` logs in `log.txt`).
    - `export GCRT_NO_STAMPS=1` — disable resident-copy RAM stamps (A/B diagnostic test for Mii/portrait `not-intact` fallbacks).
+   - `export GCRT_NO_LIST_CACHE=1` — disable Starlet's GX display-list cache (A/B diagnostic test).
+   - `export GCRT_GX_INLINE=1` / `export GCRT_GX_EAGER=1` — run GX decoding inline on the guest thread with 32-byte flushes to capture exact `mii_bt` guest call stacks.
    - `export STARLET_GX_SYNC_STATS=1` — log Starlet sync/materialize timings and refusal reasons.
    - `export GCRT_IOS_TRACE=1` — log every Wii IOS call (essential for debugging boot hangs!).
    - `export GCBE_IO_LOG=1` — log hardware register accesses.
