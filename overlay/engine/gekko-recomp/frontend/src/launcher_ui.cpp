@@ -31,6 +31,7 @@ using ui::Vertex;
 
 enum class Screen {
     home,
+    regions,
     controls,
     licenses,
     rename_license,
@@ -48,15 +49,24 @@ enum class UpdatePhase {
 
 // Home rows.
 constexpr int kHomePlay = 0;
-constexpr int kHomeRetro = 1;
-constexpr int kHomeControls = 2;
-constexpr int kHomeLicenses = 3;
-constexpr int kHomePrebuild = 4;
-constexpr int kHomeSettings = 5;
-constexpr int kHomeUpdate = 6;
-constexpr int kHomeTest = 7;
-constexpr int kHomeQuit = 8;
-constexpr int kHomeCount = 9;
+constexpr int kHomeRegions = 1;
+constexpr int kHomeRetro = 2;
+constexpr int kHomeControls = 3;
+constexpr int kHomeLicenses = 4;
+constexpr int kHomePrebuild = 5;
+constexpr int kHomeSettings = 6;
+constexpr int kHomeUpdate = 7;
+constexpr int kHomeTest = 8;
+constexpr int kHomeQuit = 9;
+constexpr int kHomeCount = 10;
+
+// Regions / Discs rows (0..3 correspond to kKnownRegions).
+constexpr int kRegSlots = 4;
+constexpr int kRegDumpAll = 4;
+constexpr int kRegDumpSelected = 5;
+constexpr int kRegRescan = 6;
+constexpr int kRegBack = 7;
+constexpr int kRegCount = 8;
 
 // Controls rows.
 constexpr int kCtrlButtons = 12;
@@ -307,6 +317,73 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
         if (opts.logger) opts.logger(s.c_str());
     };
 
+    // Multi-region disc & save state (backward-compatible with single-disc callers).
+    const std::string saves_root = opts.saves_root.empty() ? opts.saves_dir : opts.saves_root;
+    const std::string baserom_dir = opts.baserom_dir.empty()
+                                        ? resolve_baserom_dir(opts.game_dir, opts.disc_path)
+                                        : opts.baserom_dir;
+    BaseromScan scan = opts.baserom_scan;
+    if (scan.baserom_dir.empty()) scan.baserom_dir = baserom_dir;
+    if (scan.discs.empty() && (!opts.disc_path.empty() || !baserom_dir.empty())) {
+        scan = scan_baserom_discs(baserom_dir, opts.cache_dir, opts.disc_path);
+    }
+
+    std::string active_disc = opts.disc_path;
+    std::string active_id;
+    std::string active_label = opts.disc_label;
+    std::string active_saves_dir = opts.saves_dir;
+    bool active_cached = false;
+
+    auto write_outputs = [&] {
+        if (opts.out_disc_path) *opts.out_disc_path = active_disc;
+        if (opts.out_disc_id) *opts.out_disc_id = active_id;
+        if (opts.out_saves_dir) *opts.out_saves_dir = active_saves_dir;
+    };
+    auto sync_active = [&] {
+        if (const DiscEntry* sel = select_active_disc(scan, launcher_cfg.region, active_disc)) {
+            active_disc = sel->path;
+            active_id = sel->id;
+            active_label = format_disc_badge(sel->id);
+            active_cached = sel->cached;
+        }
+        if (!saves_root.empty() && !active_id.empty()) {
+            active_saves_dir = resolve_region_saves_dir(saves_root, active_id, false);
+        }
+        write_outputs();
+    };
+    auto count_found_regions = [&] {
+        int found = 0;
+        for (const auto& r : kKnownRegions) {
+            for (const auto& d : scan.discs) {
+                if (d.id == r.id) {
+                    ++found;
+                    break;
+                }
+            }
+        }
+        return found;
+    };
+    auto count_uncached_discs = [&] {
+        int n = 0;
+        for (const auto& d : scan.discs) {
+            if (!d.cached) ++n;
+        }
+        return n;
+    };
+    auto first_disc_for_region = [&](int r) -> const DiscEntry* {
+        if (r < 0 || r >= int(kKnownRegions.size())) return nullptr;
+        const char* want = kKnownRegions[std::size_t(r)].id;
+        // Prefer currently active disc if it belongs to this region.
+        for (const auto& d : scan.discs) {
+            if (d.id == want && d.path == active_disc) return &d;
+        }
+        for (const auto& d : scan.discs) {
+            if (d.id == want) return &d;
+        }
+        return nullptr;
+    };
+    sync_active();
+
     // Allow skipping the launcher unless --launcher or L1 is held at boot.
     controllers.update();
     Gamepad boot_pad = controllers.state(0);
@@ -323,6 +400,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
 
     Screen screen = Screen::home;
     int home_sel = 0;
+    int reg_sel = 0;
     int ctrl_sel = 0;
     int ctrl_scroll = 0;
     int set_sel = 0;
@@ -443,6 +521,26 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
         }
 
         // Update input & menu logic.
+        auto select_disc_and_save = [&](const DiscEntry& chosen) {
+            launcher_cfg.region = chosen.region_key;
+            active_disc = chosen.path;
+            active_id = chosen.id;
+            active_label = format_disc_badge(chosen.id);
+            active_cached = chosen.cached;
+            if (!saves_root.empty() && !active_id.empty()) {
+                active_saves_dir = resolve_region_saves_dir(saves_root, active_id, false);
+            }
+            write_outputs();
+            std::string err;
+            if (!save_launcher_config(launcher_cfg.path, launcher_cfg, err)) {
+                say("Launcher: region save failed: " + err + "\n");
+                set_status("REGION SWITCHED (CFG SAVE FAILED)", now, 2200000000ull);
+            } else {
+                say("Launcher: active region set to " + active_label + " (" + chosen.rel_path + ")\n");
+                set_status("SWITCHED TO " + active_label, now, 2000000000ull);
+            }
+        };
+
         if (screen == Screen::home) {
             const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
             if (dir != 0 && !wait_initial_release) {
@@ -457,10 +555,34 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else {
                 repeat_dir = 0;
             }
-            if (press_confirm) {
+            const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
+            if (lr != 0 && (home_sel == kHomePlay || home_sel == kHomeRegions) && scan.discs.size() > 1) {
+                int cur = 0;
+                for (std::size_t i = 0; i < scan.discs.size(); ++i) {
+                    if (scan.discs[i].path == active_disc) {
+                        cur = static_cast<int>(i);
+                        break;
+                    }
+                }
+                const int n = static_cast<int>(scan.discs.size());
+                const int nxt = (cur + lr + n) % n;
+                select_disc_and_save(scan.discs[std::size_t(nxt)]);
+            } else if (press_confirm) {
                 if (home_sel == kHomePlay) {
+                    write_outputs();
                     result = LauncherResult::play;
                     running = false;
+                } else if (home_sel == kHomeRegions) {
+                    reg_sel = 0;
+                    for (int r = 0; r < kRegSlots; ++r) {
+                        if (active_id == kKnownRegions[std::size_t(r)].id) {
+                            reg_sel = r;
+                            break;
+                        }
+                    }
+                    screen = Screen::regions;
+                    wait_initial_release = true;
+                    status.clear();
                 } else if (home_sel == kHomeRetro) {
                     set_status("RETRO REWIND SUPPORT COMING SOON", now, 2500000000ull);
                 } else if (home_sel == kHomeControls) {
@@ -473,7 +595,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     wait_initial_release = true;
                     status.clear();
                 } else if (home_sel == kHomeLicenses) {
-                    const std::string path = find_rksys_path(opts.saves_dir);
+                    const std::string path = find_rksys_path(active_saves_dir);
                     rksys_status = load_rksys(path, rksys, rksys_err);
                     if (rksys_status != RksysStatus::ok) {
                         say("Licenses: " + rksys_err + " (" + path + ")\n");
@@ -521,8 +643,100 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     running = false;
                 }
             } else if (press_save) {
+                write_outputs();
                 result = LauncherResult::play;
                 running = false;
+            }
+        } else if (screen == Screen::regions) {
+            const int dir = (held_down ? 1 : 0) - (held_up ? 1 : 0);
+            if (dir != 0 && !wait_initial_release) {
+                if (dir != repeat_dir) {
+                    repeat_dir = dir;
+                    repeat_next_ns = now + kRepeatDelayNs;
+                    reg_sel = (reg_sel + dir + kRegCount) % kRegCount;
+                } else if (now >= repeat_next_ns) {
+                    repeat_next_ns = now + kRepeatRateNs;
+                    reg_sel = (reg_sel + dir + kRegCount) % kRegCount;
+                }
+            } else {
+                repeat_dir = 0;
+            }
+            const int lr = (press_right ? 1 : 0) - (press_left ? 1 : 0);
+            if (lr != 0 && reg_sel < kRegSlots) {
+                const char* want = kKnownRegions[std::size_t(reg_sel)].id;
+                std::vector<const DiscEntry*> matches;
+                int cur = 0;
+                for (const auto& d : scan.discs) {
+                    if (d.id == want) {
+                        if (d.path == active_disc) cur = static_cast<int>(matches.size());
+                        matches.push_back(&d);
+                    }
+                }
+                if (matches.size() > 1) {
+                    const int nxt = (cur + lr + static_cast<int>(matches.size())) % static_cast<int>(matches.size());
+                    select_disc_and_save(*matches[std::size_t(nxt)]);
+                }
+            }
+            if (press_back) {
+                screen = Screen::home;
+                wait_initial_release = true;
+                status.clear();
+            } else if (press_clear && reg_sel < kRegSlots) {
+                if (const DiscEntry* d = first_disc_for_region(reg_sel)) {
+                    if (d->cached) {
+                        set_status(std::string(d->short_label) + " ALREADY DUMPED TO CACHE", now, 2200000000ull);
+                    } else {
+                        select_disc_and_save(*d);
+                        if (opts.out_dump_path) *opts.out_dump_path = d->path;
+                        result = LauncherResult::dump_region;
+                        running = false;
+                    }
+                } else {
+                    set_status("DROP .RVZ IN BASEROM/" + upper_trunc(kKnownRegions[std::size_t(reg_sel)].subdir, 8) + "/",
+                               now, 2400000000ull);
+                }
+            } else if (press_confirm) {
+                if (reg_sel < kRegSlots) {
+                    if (const DiscEntry* d = first_disc_for_region(reg_sel)) {
+                        select_disc_and_save(*d);
+                    } else {
+                        set_status("MISSING: DROP .RVZ IN BASEROM/" + upper_trunc(kKnownRegions[std::size_t(reg_sel)].subdir, 8) + "/",
+                                   now, 2600000000ull);
+                    }
+                } else if (reg_sel == kRegDumpAll) {
+                    if (scan.discs.empty()) {
+                        set_status("NO .RVZ/.WIA DISCS FOUND IN BASEROM/", now, 2400000000ull);
+                    } else if (count_uncached_discs() == 0) {
+                        set_status("ALL FOUND REGIONS ALREADY CACHED", now, 2400000000ull);
+                    } else {
+                        write_outputs();
+                        result = LauncherResult::dump_all_regions;
+                        running = false;
+                    }
+                } else if (reg_sel == kRegDumpSelected) {
+                    if (active_disc.empty()) {
+                        set_status("NO ACTIVE DISC TO DUMP", now, 2200000000ull);
+                    } else if (active_cached) {
+                        set_status(active_label + " ALREADY CACHED", now, 2200000000ull);
+                    } else {
+                        write_outputs();
+                        if (opts.out_dump_path) *opts.out_dump_path = active_disc;
+                        result = LauncherResult::dump_region;
+                        running = false;
+                    }
+                } else if (reg_sel == kRegRescan) {
+                    scan = scan_baserom_discs(baserom_dir, opts.cache_dir, opts.disc_path);
+                    sync_active();
+                    const int found = count_found_regions();
+                    const int uncached = count_uncached_discs();
+                    set_status("FOUND " + std::to_string(found) + "/4 REGIONS (" +
+                                   std::to_string(uncached) + " TO DUMP)",
+                               now, 2600000000ull);
+                } else if (reg_sel == kRegBack) {
+                    screen = Screen::home;
+                    wait_initial_release = true;
+                    status.clear();
+                }
             }
         } else if (screen == Screen::controls) {
             if (binding) {
@@ -659,8 +873,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     wait_initial_release = true;
                     status.clear();
                 } else if (lic_sel == import_row) {
-                    mii_dir = get_mii_import_dir(opts.saves_dir);
-                    mii_entries = scan_mii_imports(opts.saves_dir);
+                    mii_dir = get_mii_import_dir(saves_root);
+                    mii_entries = scan_mii_imports(saves_root);
                     mii_sel = 0;
                     mii_scroll = 0;
                     mii_link_slot = -1;
@@ -703,7 +917,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             auto save_name = [&] {
                 std::string rfl_note;
                 std::string err;
-                if (!rename_rksys_license(rksys, edit_slot, name_buf, opts.saves_dir, rfl_note, err)) {
+                if (!rename_rksys_license(rksys, edit_slot, name_buf, active_saves_dir, rfl_note, err)) {
                     set_status(upper_trunc(err, 40), now, 2500000000ull);
                     say("Licenses: rename failed: " + err + "\n");
                     return;
@@ -779,7 +993,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 wait_initial_release = true;
                 status.clear();
             } else if (press_clear) {
-                mii_entries = scan_mii_imports(opts.saves_dir);
+                mii_entries = scan_mii_imports(saves_root);
                 mii_sel = 0;
                 mii_scroll = 0;
                 set_status("SCANNED " + std::to_string(mii_entries.size()) + " FILE(S)", now, 1800000000ull);
@@ -795,7 +1009,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     } else {
                         std::string summary, err;
                         RksysFile* rptr = (rksys_status == RksysStatus::ok) ? &rksys : nullptr;
-                        if (import_mii_entry(chosen, opts.saves_dir, mii_link_slot, rptr, summary, err)) {
+                        if (import_mii_entry(chosen, active_saves_dir, mii_link_slot, rptr, summary, err)) {
                             say("Mii import: " + chosen.filename + " -> " + summary + "\n");
                             set_status(upper_trunc(summary, 42), now, 3500000000ull);
                         } else {
@@ -958,6 +1172,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             push_quad(verts, 0.0f, header_h - scale, float(w), float(scale), {0.26f, 0.62f, 0.98f, 1.0f});
             std::string title_txt = "MARIO KART WII  //  ";
             if (screen == Screen::home) title_txt += "LAUNCHER";
+            else if (screen == Screen::regions) title_txt += "REGIONS & DISCS";
             else if (screen == Screen::controls) title_txt += "CONTROLS & REMAP";
             else if (screen == Screen::licenses) title_txt += "LICENSES";
             else if (screen == Screen::rename_license) title_txt += "RENAME LICENSE";
@@ -988,7 +1203,9 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             } else if (!status.empty()) {
                 legend = status;
             } else if (screen == Screen::home) {
-                legend = c_lbl + ":OPEN  SEL+ST:QUIT  REMAP:SEL+L1+R1";
+                legend = c_lbl + ":OPEN L/R:REGION SEL+ST:QUIT REMAP:SEL+L1+R1";
+            } else if (screen == Screen::regions) {
+                legend = c_lbl + ":SELECT " + y_lbl + ":DUMP L/R:ALT " + b_lbl + ":BACK";
             } else if (screen == Screen::controls) {
                 legend = c_lbl + ":EDIT " + y_lbl + ":CLR L/R:ADJ " + s_lbl + ":SAVE " + b_lbl + ":BACK";
             } else if (screen == Screen::licenses) {
@@ -1013,19 +1230,27 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
             const float card_w = float(w) - 2.0f * pad_x;
 
             if (screen == Screen::home) {
-                // Disc badge.
-                const std::string disc_str = "DISC: " + upper_trunc(basename_of(opts.disc_path), 34);
+                // Disc badge & code-cache status.
+                const std::string disc_str = "DISC: " + upper_trunc(basename_of(active_disc), 28);
                 push_text(verts, card_x, body_top, scale, disc_str, {0.62f, 0.74f, 0.88f, 1.0f});
+                const std::string cstat = active_cached ? "CODE CACHED" : "NOT DUMPED";
+                const Color ccol = active_cached ? Color{0.48f, 0.94f, 0.60f, 1.0f} : Color{0.96f, 0.82f, 0.40f, 1.0f};
+                push_text(verts, card_x + card_w - float(cstat.size()) * cw, body_top, scale, cstat, ccol);
 
                 const float list_top = body_top + ch + float(scale) * 5.0f;
-                const float row_gap = float(scale) * 2.5f;
-                const float row_h = std::min(ch + float(scale) * 8.0f, (body_h - ch - float(scale) * 7.0f) / kHomeCount - row_gap);
+                const float row_gap = float(scale) * 2.2f;
+                const float row_h = std::min(ch + float(scale) * 7.5f, (body_h - ch - float(scale) * 7.0f) / kHomeCount - row_gap);
+                const int found_regions = count_found_regions();
+                std::string reg_badge = std::to_string(found_regions) + "/4 FOUND";
+                const int uncached_n = count_uncached_discs();
+                if (uncached_n > 0) reg_badge += " (" + std::to_string(uncached_n) + " NEW)";
                 std::string shader_badge = opts.listed_shaders
                     ? (std::to_string(opts.listed_shaders) + " LISTED")
                     : "NO LIST YET";
                 std::string update_badge = opts.version.empty() ? "GITHUB" : opts.version;
                 const char* labels[kHomeCount] = {
                     "PLAY MARIO KART WII",
+                    "REGIONS / DISCS",
                     "RETRO REWIND",
                     "CONTROLS & REMAP",
                     "LICENSES",
@@ -1035,9 +1260,10 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "INPUT TEST",
                     "QUIT",
                 };
-                std::string play_badge = opts.disc_label.empty() ? "USA / PAL / JPN" : upper_trunc(opts.disc_label, 18);
+                std::string play_badge = active_label.empty() ? "USA/PAL/JPN/KOR" : upper_trunc(active_label, 18);
                 const char* badges[kHomeCount] = {
                     play_badge.c_str(),
+                    reg_badge.c_str(),
                     "COMING SOON",
                     "REMAP BUTTONS",
                     "RENAME + MIIS",
@@ -1062,6 +1288,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                                    : sel ? Color{1.0f, 1.0f, 1.0f, 1.0f}
                                          : Color{0.84f, 0.88f, 0.94f, 1.0f};
                     const Color bc = (i == kHomePlay)     ? Color{0.48f, 0.94f, 0.60f, 1.0f}
+                                   : (i == kHomeRegions)  ? (uncached_n > 0 ? Color{0.96f, 0.82f, 0.40f, 1.0f} : Color{0.58f, 0.90f, 0.98f, 1.0f})
                                    : (i == kHomePrebuild) ? Color{0.58f, 0.90f, 0.98f, 1.0f}
                                    : (i == kHomeUpdate)   ? Color{0.72f, 0.92f, 0.58f, 1.0f}
                                    : dim                  ? Color{0.92f, 0.72f, 0.36f, 1.0f}
@@ -1071,6 +1298,114 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     const float bx = card_x + card_w - float(b.size()) * cw - float(scale) * 6.0f;
                     push_text(verts, bx, ty, scale, b, bc);
                 }
+            } else if (screen == Screen::regions) {
+                const std::size_t line_max = std::max<std::size_t>(22, std::size_t((card_w - 12.0f * scale) / cw));
+                const std::string br_hdr = "BASEROM: " + upper_trunc(baserom_dir, line_max > 9 ? line_max - 9 : 12);
+                push_text(verts, card_x, body_top, scale, br_hdr, {0.62f, 0.74f, 0.88f, 1.0f});
+
+                const float list_top = body_top + ch + float(scale) * 5.0f;
+                const float info_h = ch * 2.0f + float(scale) * 14.0f;
+                const float avail_h = std::max(float(kRegCount) * (ch + 6.0f), body_h - (list_top - body_top) - info_h - float(scale) * 4.0f);
+                const float row_gap = float(scale) * 2.2f;
+                const float row_h = std::min(ch + float(scale) * 8.0f, avail_h / float(kRegCount) - row_gap);
+                const int uncached_n = count_uncached_discs();
+
+                for (int i = 0; i < kRegCount; ++i) {
+                    const float ry = list_top + float(i) * (row_h + row_gap);
+                    const bool sel = (i == reg_sel);
+                    bool is_active_slot = false;
+                    std::string left, right;
+                    Color bc{0.64f, 0.78f, 0.94f, 1.0f};
+                    Color tc = sel ? Color{1.0f, 1.0f, 1.0f, 1.0f} : Color{0.84f, 0.88f, 0.94f, 1.0f};
+
+                    if (i < kRegSlots) {
+                        const RegionSpec& spec = kKnownRegions[std::size_t(i)];
+                        const DiscEntry* d = first_disc_for_region(i);
+                        int dup_count = 0;
+                        for (const auto& e : scan.discs) {
+                            if (e.id == spec.id) ++dup_count;
+                        }
+                        is_active_slot = (d != nullptr && d->path == active_disc);
+                        left = std::string(is_active_slot ? "* " : "  ") + spec.label + " (" + spec.id + ")";
+                        if (dup_count > 1) left += " +" + std::to_string(dup_count - 1);
+                        if (!d) {
+                            right = "MISSING";
+                            tc = sel ? Color{0.86f, 0.88f, 0.92f, 1.0f} : Color{0.52f, 0.56f, 0.64f, 1.0f};
+                            bc = {0.56f, 0.60f, 0.68f, 1.0f};
+                        } else if (d->cached) {
+                            right = "CACHED " + upper_trunc(format_bytes_short(d->cache_bytes), 9);
+                            bc = {0.48f, 0.94f, 0.60f, 1.0f};
+                        } else {
+                            right = "NOT DUMPED";
+                            bc = {0.96f, 0.82f, 0.40f, 1.0f};
+                        }
+                    } else if (i == kRegDumpAll) {
+                        left = "DUMP ALL FOUND TO CACHE";
+                        right = uncached_n > 0 ? (std::to_string(uncached_n) + " TO DUMP") : "UP TO DATE";
+                        bc = uncached_n > 0 ? Color{0.96f, 0.82f, 0.40f, 1.0f} : Color{0.48f, 0.94f, 0.60f, 1.0f};
+                    } else if (i == kRegDumpSelected) {
+                        left = "DUMP ACTIVE TO CACHE";
+                        right = active_cached ? "CACHED" : (active_id.empty() ? "NONE" : active_id);
+                        bc = active_cached ? Color{0.48f, 0.94f, 0.60f, 1.0f} : Color{0.58f, 0.90f, 0.98f, 1.0f};
+                    } else if (i == kRegRescan) {
+                        left = "RESCAN BASEROM";
+                        right = std::to_string(scan.discs.size()) + " DISC(S)";
+                        bc = {0.58f, 0.90f, 0.98f, 1.0f};
+                    } else {
+                        left = "BACK";
+                        right = "LAUNCHER";
+                    }
+
+                    const Color bg = sel
+                        ? (is_active_slot ? Color{0.14f, 0.40f, 0.42f, 1.0f} : Color{0.15f, 0.34f, 0.58f, 1.0f})
+                        : (is_active_slot ? Color{0.10f, 0.22f, 0.24f, 1.0f} : Color{0.09f, 0.12f, 0.18f, 1.0f});
+                    push_quad(verts, card_x, ry, card_w, row_h, bg);
+                    push_border(verts, card_x, ry, card_w, row_h, float(scale),
+                                sel ? Color{0.42f, 0.76f, 1.0f, 1.0f}
+                                    : (is_active_slot ? Color{0.34f, 0.78f, 0.64f, 1.0f}
+                                                      : Color{0.18f, 0.24f, 0.34f, 1.0f}));
+                    const float ty = ry + (row_h - ch) * 0.5f;
+                    push_text(verts, card_x + float(scale) * 6.0f, ty, scale,
+                              std::string(sel ? "> " : "  ") + trunc_str(left, 26), tc);
+                    const float bx = card_x + card_w - float(right.size()) * cw - float(scale) * 6.0f;
+                    push_text(verts, bx, ty, scale, right, bc);
+                }
+
+                // Detail box at bottom showing highlighted region file/save paths or unsupported format warnings.
+                const float iy = fy - info_h - float(scale) * 4.0f;
+                push_quad(verts, card_x, iy, card_w, info_h, {0.07f, 0.10f, 0.15f, 1.0f});
+                push_border(verts, card_x, iy, card_w, info_h, float(scale), {0.20f, 0.32f, 0.48f, 1.0f});
+                std::string info1, info2;
+                Color ic1{0.78f, 0.86f, 0.96f, 1.0f};
+                Color ic2{0.58f, 0.72f, 0.88f, 1.0f};
+                if (reg_sel < kRegSlots) {
+                    const RegionSpec& spec = kKnownRegions[std::size_t(reg_sel)];
+                    if (const DiscEntry* d = first_disc_for_region(reg_sel)) {
+                        const std::string sdir = saves_root.empty() ? std::string("SAVES/")
+                            : display_saves_rel(saves_root, resolve_region_saves_dir(saves_root, d->id, false));
+                        info1 = "FILE: " + upper_trunc(d->rel_path, line_max > 18 ? line_max - 18 : 16) +
+                                " (" + upper_trunc(format_bytes_short(d->size_bytes), 8) + ")";
+                        info2 = "SAVE: " + upper_trunc(sdir, 22) + "  REV " + std::to_string(d->revision) +
+                                "  CACHE: " + d->id + ".GCBE";
+                    } else {
+                        info1 = "DROP .RVZ/.WIA IN BASEROM/" + upper_trunc(spec.subdir, 8) + "/ (OR FLAT)";
+                        info2 = "SHARED MIIS: SAVES/MIIS/  RAW ISO -> RVZ IN DOLPHIN";
+                    }
+                } else {
+                    info1 = "TRANSLATES MAIN.DOL + STATICR.REL -> CACHE/<ID>.GCBE";
+                    info2 = "SAVES ISOLATED PER REGION; SAVES/MIIS/ SHARED";
+                }
+                if (!scan.unsupported.empty()) {
+                    info2 = "UNSUPPORTED: " + upper_trunc(scan.unsupported.front(), 18) + " -> CONVERT TO RVZ";
+                    ic2 = {1.0f, 0.68f, 0.34f, 1.0f};
+                } else if (!scan.invalid.empty() && reg_sel >= kRegSlots) {
+                    info2 = "SKIPPED: " + upper_trunc(scan.invalid.front(), 30);
+                    ic2 = {1.0f, 0.56f, 0.45f, 1.0f};
+                }
+                push_text(verts, card_x + float(scale) * 6.0f, iy + float(scale) * 4.0f, scale,
+                          trunc_str(info1, line_max), ic1);
+                push_text(verts, card_x + float(scale) * 6.0f, iy + ch + float(scale) * 8.0f, scale,
+                          trunc_str(info2, line_max), ic2);
             } else if (screen == Screen::controls) {
                 const float row_h = ch + float(scale) * 4.5f;
                 const int visible = std::max(6, int(body_h / row_h) - 1);
@@ -1578,7 +1913,13 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
 
     if (result == LauncherResult::play) {
         wait_all_released(400);
-        say("Launcher: starting Mario Kart Wii\n");
+        say("Launcher: starting Mario Kart Wii" + (active_label.empty() ? "" : (" (" + active_label + ")")) + "\n");
+    } else if (result == LauncherResult::dump_region) {
+        wait_all_released(250);
+        say("Launcher: dumping selected region disc to cache\n");
+    } else if (result == LauncherResult::dump_all_regions) {
+        wait_all_released(250);
+        say("Launcher: dumping all found region discs to cache\n");
     } else if (result == LauncherResult::prebuild) {
         wait_all_released(250);
         say("Launcher: prebuilding shaders\n");

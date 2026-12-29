@@ -141,6 +141,13 @@ bool load_launcher_config(const std::string& path, LauncherConfig& out, std::str
                 if (!warning.empty()) warning += "; ";
                 warning += "invalid ios_trace '" + val + "'";
             }
+        } else if (key == "region") {
+            const std::string t = lower(val);
+            if (t == "rmce01" || t == "usa" || t == "ntsc-u" || t == "ntscu" || t == "us" || t == "e") out.region = "RMCE01";
+            else if (t == "rmcp01" || t == "pal" || t == "eur" || t == "eu" || t == "p") out.region = "RMCP01";
+            else if (t == "rmcj01" || t == "jpn" || t == "ntsc-j" || t == "ntscj" || t == "jp" || t == "j") out.region = "RMCJ01";
+            else if (t == "rmck01" || t == "kor" || t == "ntsc-k" || t == "ntsck" || t == "kr" || t == "k") out.region = "RMCK01";
+            else out.region = "auto";
         } else if (key == "target") {
             const std::string t = lower(val);
             out.target = (t == "retro_rewind") ? "retro_rewind" : "mkw";
@@ -185,6 +192,8 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  "copy_diag = %s\n"
                  "# Log every Wii IOS call (slower; debugging only)\n"
                  "ios_trace = %s\n"
+                 "# Active release when multiple discs are in baserom/: auto, RMCE01, RMCP01, RMCJ01, RMCK01\n"
+                 "region = %s\n"
                  "# Reserved for future Retro Rewind support\n"
                  "target = %s\n",
                  cfg.show_launcher ? "on" : "off",
@@ -197,6 +206,7 @@ bool save_launcher_config(const std::string& path, const LauncherConfig& cfg, st
                  cfg.copy_sync ? "on" : "off",
                  cfg.copy_diag ? "on" : "off",
                  cfg.ios_trace ? "on" : "off",
+                 cfg.region.empty() ? "auto" : cfg.region.c_str(),
                  cfg.target.empty() ? "mkw" : cfg.target.c_str());
     const bool ok = std::fflush(f) == 0 && std::fclose(f) == 0;
     if (!ok) {

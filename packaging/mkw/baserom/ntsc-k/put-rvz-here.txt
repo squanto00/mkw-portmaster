@@ -1,0 +1,2 @@
+Place your legally dumped Korea / NTSC-K (RMCK01) Mario Kart Wii .rvz or .wia disc image here.
+(Any .rvz or .wia filename in this folder works; .rvz with Zstandard compression is recommended.)

@@ -16,6 +16,7 @@ struct LauncherConfig {
     bool copy_sync = false;      // Diagnostic: GCRT_COPY_SYNC=1 (CPU texture copies; forces EFB=528)
     bool copy_diag = false;      // Diagnostic: GCRT_COPY_DIAG=1 (dump key EFB/copy PPMs to saves/diag)
     bool ios_trace = false;      // GCRT_IOS_TRACE=1
+    std::string region = "auto"; // Active disc region: auto, RMCE01, RMCP01, RMCJ01, RMCK01
     std::string target = "mkw";  // Reserved for "mkw" vs future "retro_rewind"
     std::string path = "launcher.cfg";
 };

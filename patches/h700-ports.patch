@@ -33,15 +33,16 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..fe66f3d 100644
+index 29d7e49..d70939c 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
-@@ -6,6 +6,12 @@
+@@ -6,6 +6,13 @@
  #include "gcrt/input.hpp"
  #include "gcrt/runtime.hpp"
  #include "gcrt/sampler.hpp"
 +#include "controls_cfg.hpp"
 +#include "copy_diag.hpp"
++#include "disc_catalog.hpp"
 +#include "launcher_cfg.hpp"
 +#include "launcher_ui.hpp"
 +#include "remap_ui.hpp"
@@ -49,7 +50,7 @@ index 29d7e49..fe66f3d 100644
  
  #include <SDL.h>
  #include <GLES3/gl31.h>
-@@ -43,6 +49,7 @@
+@@ -43,6 +50,7 @@
  #include <memory>
  #include <mutex>
  #include <pthread.h>
@@ -57,7 +58,7 @@ index 29d7e49..fe66f3d 100644
  #include <string>
  #include <sys/resource.h>
  #include <sys/stat.h>
-@@ -80,6 +87,44 @@ std::uint64_t process_cpu_ns() {
+@@ -80,6 +88,44 @@ std::uint64_t process_cpu_ns() {
  // CPU time spent in the GX backend, on whichever thread runs it.
  std::atomic<std::uint64_t> gx_cpu_ns{0};
  
@@ -102,7 +103,7 @@ index 29d7e49..fe66f3d 100644
  // The frontend ends a port with SIGTERM, and gptokeyb's exit chord follows it with SIGKILL after
  // 3 s. The guest thread exits at its next retrace, or Starlet's quit thread does when the
  // guest has not within 500 ms; either saves the memory cards first.
-@@ -251,6 +296,12 @@ public:
+@@ -251,6 +297,12 @@ public:
      explicit StarletRenderer(sg::GlesRenderer& r, int efb_height) : r_(r), efb_height_(efb_height) {}
      // Development: GCRT_EFB_DUMP=DIR writes the EFB before every 120th display copy.
      std::string efb_dump;
@@ -115,7 +116,7 @@ index 29d7e49..fe66f3d 100644
      unsigned copies = 0;
      void draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
          try {
-@@ -262,6 +313,10 @@ public:
+@@ -262,6 +314,10 @@ public:
              const bool fatal_error = r_.failed();
              if (rejected_[e.what()]++ && !strict && !fatal_error) return;
              log("draw failed: %s\n", e.what());
@@ -126,7 +127,7 @@ index 29d7e49..fe66f3d 100644
              log("  xf channels %u: %08x %08x %08x %08x, texgens %u, normal mode %u, matrix %u\n", state.xf(0x1009),
                  state.xf(0x100e), state.xf(0x100f), state.xf(0x1010), state.xf(0x1011), state.xf(0x103f),
                  unsigned(d.layout.normal.mode), state.matrix_index(0));
-@@ -280,6 +335,14 @@ public:
+@@ -280,6 +336,14 @@ public:
              if (strict || fatal_error) throw;
          }
      }
@@ -141,7 +142,7 @@ index 29d7e49..fe66f3d 100644
      void display_copy(const sg::DisplayCopy& plan, std::uint32_t xfb) override {
          if (!efb_dump.empty() && ++copies % 120 == 0) {
              char name[64];
-@@ -287,12 +350,81 @@ public:
+@@ -287,12 +351,81 @@ public:
              write_ppm(efb_dump + name, r_.readback(), 640, efb_height_);
              log("efb dump: copy %d,%d %dx%d stride %zu\n", plan.x, plan.y, plan.width, plan.height, plan.stride);
          }
@@ -227,7 +228,7 @@ index 29d7e49..fe66f3d 100644
      }
      std::uint32_t peek(bool depth, int x, int y) override { return depth ? r_.peek_depth(x, y) : r_.peek_color(x, y); }
      int snapshot_efb() override { return r_.snapshot_efb(); }
-@@ -405,31 +537,11 @@ struct Pads {
+@@ -405,31 +538,11 @@ struct Pads {
      std::uint64_t start = now_ns();
  
      Controls controls = Controls::standard;
@@ -262,7 +263,7 @@ index 29d7e49..fe66f3d 100644
      }
      std::unique_ptr<starlet::host::Controllers> controllers;
      // SDL's controller state changes only when events are pumped (once per field, in the
-@@ -462,15 +574,50 @@ struct Pads {
+@@ -462,15 +575,50 @@ struct Pads {
          // The menu owns the controllers and keyboard while it is open or draining held buttons.
          captured = overlay::captured();
  #endif
@@ -316,7 +317,7 @@ index 29d7e49..fe66f3d 100644
              PadState& p = sampled[port] = {};
              p.connected = port == 0 || state.connected;
              if (p.connected && !captured) {
-@@ -568,21 +715,69 @@ void draw_progress(SDL_Window* window, double fraction) {
+@@ -568,21 +716,69 @@ void draw_progress(SDL_Window* window, double fraction) {
      SDL_GL_SwapWindow(window);
  }
  
@@ -390,7 +391,7 @@ index 29d7e49..fe66f3d 100644
      auto s = renderer.program_builder();
      while (s.running && !s.planned) {
          SDL_Delay(10);
-@@ -596,7 +791,16 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+@@ -596,7 +792,16 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
              draw_progress(window, double(s.finished) / double(s.to_build));
              SDL_Delay(30);
          }
@@ -408,7 +409,17 @@ index 29d7e49..fe66f3d 100644
      }
      renderer.build_programs_in_background();
  }
-@@ -629,9 +833,17 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+@@ -604,7 +809,8 @@ void prepare_programs(sg::GlesRenderer& renderer, SDL_Window* window) {
+ // The game's code from the player's disc: cache/<ID>.gcbe while it was made from this
+ // disc's executable by this translator, otherwise translated now with a progress bar.
+ bool translated_program(SDL_Window* window, const GameInfo& game, const std::string& disc_path,
+-                        const std::string& cache, Program& program, std::string& error) {
++                        const std::string& cache, Program& program, std::string& error,
++                        bool register_runtime = true) {
+     const std::uint64_t opened = now_ns();
+     std::array<std::uint8_t, 0x440> header;
+     std::vector<std::uint8_t> dol;
+@@ -629,9 +835,17 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
          error = std::string("this disc is not the one the port is made for, ") + game.disc_name;
          return false;
      }
@@ -427,7 +438,7 @@ index 29d7e49..fe66f3d 100644
          !gcbe::append_file_key(game.symbols ? game.symbols : "", key, error)) return false;
      gcbe::source_sha1(dol, key, sha1);
      const std::string path = cache + "/" + id + ".gcbe";
-@@ -650,7 +862,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+@@ -650,7 +864,7 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
          request.dol_bytes = std::move(dol);
          request.module_key = std::move(module_key);
          if (game.symbols) request.symbols = game.symbols;
@@ -436,7 +447,24 @@ index 29d7e49..fe66f3d 100644
          std::atomic<std::size_t> done{0}, total{1};
          std::atomic<bool> finished{false};
          bool ok = false;
-@@ -706,6 +918,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -680,10 +894,12 @@ bool translated_program(SDL_Window* window, const GameInfo& game, const std::str
+     gcbe_program* loaded = gcbe::stored_program(path, sha1, game.symbols ? 0 : GCBE_FLAG_DISCOVERED, nullptr, translate, error);
+     if (!loaded) return false;
+     log("%s: code ready in %.0f ms\n", game.title, (now_ns() - opened) / 1e6);
+-    if (std::getenv("GCBE_PERFMAP")) gcbe_write_perf_map(loaded);
+-    program = {gcbe_functions(loaded), gcbe_function_count(loaded), gcbe_dol_hash(loaded)};
+-    sampler_add_functions(program.functions, program.count);
+-    gcbe::enable_module_translation(path + ".modules", loaded);
++    if (register_runtime) {
++        if (std::getenv("GCBE_PERFMAP")) gcbe_write_perf_map(loaded);
++        program = {gcbe_functions(loaded), gcbe_function_count(loaded), gcbe_dol_hash(loaded)};
++        sampler_add_functions(program.functions, program.count);
++        gcbe::enable_module_translation(path + ".modules", loaded);
++    }
+     return true;
+ }
+ #endif
+@@ -706,6 +922,10 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      bool profile_gx = false;   // --profile-gx: sample the GX thread instead of the guest
      bool profile_gl = false;   // --profile-gl: sample Starlet's GL submission thread
      bool no_draw = false;      // --no-draw: decode GX without drawing (measurement)
@@ -447,7 +475,7 @@ index 29d7e49..fe66f3d 100644
      unsigned draw_rate = game.draw_rate;
      Pads pads;
      for (int n = 4; n < argc; ++n) {
-@@ -715,6 +931,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -715,6 +935,9 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          else if (a == "--capture") capture = value();
          else if (a == "--capture-every") capture_every = static_cast<unsigned>(std::atoi(value().c_str()));
          else if (a == "--windowed") windowed = true;
@@ -457,7 +485,7 @@ index 29d7e49..fe66f3d 100644
          else if (a == "--profile") profile = true;
          else if (a == "--profile-from") { profile = true; profile_from = std::atof(value().c_str()); }
          else if (a == "--profile-gx") { profile = true; profile_gx = true; }
-@@ -732,6 +951,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -732,6 +955,7 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              no_draw = true;
          } else if (a == "--draw-rate") {
              draw_rate = static_cast<unsigned>(std::atoi(value().c_str()));
@@ -465,7 +493,7 @@ index 29d7e49..fe66f3d 100644
          } else if (a == "--nav") {
              std::string error;
              if (!pads.nav.load(value(), error)) fatal("%s", error.c_str());
-@@ -742,6 +962,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -742,6 +966,38 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          } else fatal("unknown option %s", a.c_str());
      }
      if (const char* v = std::getenv("GCRT_VERBOSE")) verbosity = std::atoi(v);
@@ -504,38 +532,47 @@ index 29d7e49..fe66f3d 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +1014,128 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1018,213 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
++
++    const std::string saves_root = saves;
++    const std::string game_dir = [&] {
++        std::string d = exe_dir();
++        if (!d.empty() && d.back() == '/') d.pop_back();
++        return d.empty() ? std::string(".") : d;
++    }();
++    const std::string baserom_dir = resolve_baserom_dir(game_dir, disc);
++    const BaseromScan baserom_scan = scan_baserom_discs(baserom_dir, cache, disc);
++    std::string selected_disc = disc;
++    std::string selected_id;
++    std::string selected_saves = saves;
++    if (const DiscEntry* sel = select_active_disc(baserom_scan, launcher_cfg.region, disc)) {
++        selected_disc = sel->path;
++        selected_id = sel->id;
++        selected_saves = resolve_region_saves_dir(saves_root, sel->id, false);
++    }
 +
 +    const bool use_launcher = (game.enable_launcher || force_launcher) && !no_launcher &&
 +                              !open_remap && !pads.navigating && !pads.script.active();
 +    if (use_launcher) {
 +        pads.open_controllers();
++        std::string dump_path;
 +        LauncherOptions lopts;
 +        lopts.title = game.title ? game.title : "Port";
-+        lopts.disc_path = disc;
-+        lopts.disc_label = game.disc_name ? game.disc_name : "";
-+        try {
-+            auto image = starlet::disc::open_disc_image(disc);
-+            starlet::disc::GameVolume volume(*image);
-+            const auto hdr = volume.boot();
-+            const std::string gid(reinterpret_cast<const char*>(hdr.data()), 6);
-+            if (gid.size() == 6) {
-+                if (gid[3] == 'E') lopts.disc_label = "USA / " + gid;
-+                else if (gid[3] == 'P') lopts.disc_label = "PAL / " + gid;
-+                else if (gid[3] == 'J') lopts.disc_label = "JPN / " + gid;
-+                else lopts.disc_label = gid;
-+            }
-+        } catch (const std::exception&) {
-+            // Leave fallback disc_label untouched if the image cannot be opened yet.
-+        }
-+        lopts.game_dir = exe_dir();
-+        if (!lopts.game_dir.empty() && lopts.game_dir.back() == '/') lopts.game_dir.pop_back();
-+        if (lopts.game_dir.empty()) lopts.game_dir = ".";
-+        lopts.saves_dir = saves;
++        lopts.disc_path = selected_disc;
++        lopts.disc_label = selected_id.empty() ? (game.disc_name ? game.disc_name : "") : format_disc_badge(selected_id);
++        lopts.game_dir = game_dir;
++        lopts.baserom_dir = baserom_dir;
++        lopts.saves_dir = selected_saves;
++        lopts.saves_root = saves_root;
 +        lopts.cache_dir = cache;
++        lopts.baserom_scan = baserom_scan;
++        lopts.out_disc_path = &selected_disc;
++        lopts.out_disc_id = &selected_id;
++        lopts.out_saves_dir = &selected_saves;
++        lopts.out_dump_path = &dump_path;
 +        lopts.version = read_port_version();
 +        lopts.listed_shaders = count_listed_shaders(cache);
 +        lopts.by_label = by_label;
@@ -552,6 +589,73 @@ index 29d7e49..fe66f3d 100644
 +        if (lres == LauncherResult::update) {
 +            log("Launcher: exiting with code 43 to run updater\n");
 +            return 43;
++        }
++        if (lres == LauncherResult::dump_region || lres == LauncherResult::dump_all_regions) {
++#ifdef GCRT_WITH_GCBE
++            std::vector<DiscEntry> targets;
++            if (lres == LauncherResult::dump_region) {
++                const std::string want = dump_path.empty() ? selected_disc : dump_path;
++                const BaseromScan fresh = scan_baserom_discs(baserom_dir, cache, want);
++                bool matched = false;
++                for (const auto& d : fresh.discs) {
++                    if (d.path == want) {
++                        targets.push_back(d);
++                        matched = true;
++                        break;
++                    }
++                }
++                if (!matched && !want.empty()) {
++                    DiscEntry tmp;
++                    tmp.path = want;
++                    tmp.id = selected_id.empty() ? "DISC" : selected_id;
++                    tmp.short_label = selected_id.empty() ? "DISC" : format_disc_badge(selected_id);
++                    targets.push_back(std::move(tmp));
++                }
++            } else {
++                const BaseromScan fresh = scan_baserom_discs(baserom_dir, cache, selected_disc);
++                for (const auto& d : fresh.discs) {
++                    if (!d.cached) targets.push_back(d);
++                }
++            }
++            if (targets.empty()) {
++                write_launcher_status("ALL FOUND REGIONS ALREADY CACHED");
++                log("Dump: no uncached region discs to translate; returning to launcher\n");
++                return 42;
++            }
++            int ok_count = 0;
++            int fail_count = 0;
++            std::string last_err;
++            std::string last_label;
++            for (const auto& t : targets) {
++                Program tmp_prog{};
++                std::string err;
++                const std::string lbl = format_disc_badge(t.id);
++                last_label = lbl;
++                log("Dump: translating %s (%s) -> %s/%s.gcbe\n", lbl.c_str(), t.path.c_str(), cache.c_str(), t.id.c_str());
++                if (translated_program(display.window, game, t.path, cache, tmp_prog, err, false)) {
++                    ++ok_count;
++                } else {
++                    ++fail_count;
++                    last_err = err;
++                    log("Dump: FAILED %s: %s\n", lbl.c_str(), err.c_str());
++                }
++            }
++            std::string summary;
++            if (fail_count == 0 && targets.size() == 1) {
++                summary = "DUMPED " + last_label + " TO CACHE";
++            } else if (fail_count == 0) {
++                summary = "DUMPED " + std::to_string(ok_count) + "/" + std::to_string(targets.size()) + " REGIONS TO CACHE";
++            } else {
++                summary = "DUMP: " + std::to_string(ok_count) + " OK, " + std::to_string(fail_count) + " FAILED";
++                if (!last_err.empty()) summary += " (" + last_err.substr(0, 24) + ")";
++            }
++            write_launcher_status(summary);
++            log("Dump: %s; returning to launcher\n", summary.c_str());
++            return 42;
++#else
++            write_launcher_status("DUMP UNAVAILABLE (NO GCBE)");
++            return 42;
++#endif
 +        }
 +        if (lres == LauncherResult::prebuild) {
 +            const std::size_t listed = count_listed_shaders(cache);
@@ -593,6 +697,15 @@ index 29d7e49..fe66f3d 100644
 +            return 42;
 +        }
 +    }
++    if (!selected_disc.empty()) disc = selected_disc;
++    if (!selected_id.empty()) {
++        saves = resolve_region_saves_dir(saves_root, selected_id, true);
++        log("Region: %s -> disc=%s, saves=%s\n",
++            format_disc_badge(selected_id).c_str(), disc.c_str(), saves.c_str());
++    } else if (!selected_saves.empty()) {
++        saves = selected_saves;
++        disc_detail::mkdir_p(saves);
++    }
 +    pads.remap.init(pads.cfg, by_label, open_remap, [](const char* msg) { log("%s", msg); });
 +
 +    // Apply launcher.cfg settings unless explicitly overridden by environment or CLI.
@@ -633,7 +746,7 @@ index 29d7e49..fe66f3d 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,16 +1154,43 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,16 +1243,43 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -681,7 +794,7 @@ index 29d7e49..fe66f3d 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1198,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1287,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -701,7 +814,7 @@ index 29d7e49..fe66f3d 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1231,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1320,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -720,7 +833,7 @@ index 29d7e49..fe66f3d 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1353,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1442,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -2453,7 +2566,7 @@ index b65fac8..6383d87 100644
  target_include_directories(starlet_ios PUBLIC "${PROJECT_SOURCE_DIR}/include")
  target_compile_features(starlet_ios PUBLIC cxx_std_17)
 diff --git a/engine/starlet/src/ios/fs.cpp b/engine/starlet/src/ios/fs.cpp
-index 75b67f7..84cf8dc 100644
+index 75b67f7..e9acb23 100644
 --- a/engine/starlet/src/ios/fs.cpp
 +++ b/engine/starlet/src/ios/fs.cpp
 @@ -6,14 +6,18 @@
@@ -2723,7 +2836,7 @@ index 75b67f7..84cf8dc 100644
  
 -std::vector<std::uint8_t> sysconf() {
 +std::vector<std::uint8_t> sysconf(char region) {
-+    const std::uint8_t default_lng = (region == 'J') ? 0 : 1; // 0 = Japanese, 1 = English
++    const std::uint8_t default_lng = (region == 'J') ? 0 : (region == 'K') ? 9 : 1; // 0 = Japanese, 1 = English, 9 = Korean
      const std::vector<ConfItem> items = {
          {"IPL.AR", 3, {0}},              // 4:3
 -        {"IPL.LNG", 3, {1}},             // English
@@ -2731,7 +2844,7 @@ index 75b67f7..84cf8dc 100644
          {"IPL.SADR", 1, std::vector<std::uint8_t>(0x1007)},
          {"IPL.PGS", 3, {0}},
          {"IPL.E60", 3, {1}},
-@@ -421,13 +534,35 @@ std::vector<std::uint8_t> sysconf() {
+@@ -421,13 +534,39 @@ std::vector<std::uint8_t> sysconf() {
  }
  
  // /title/00000001/00000002/data/setting.txt: plain text under a rolling XOR key.
@@ -2746,6 +2859,9 @@ index 75b67f7..84cf8dc 100644
 +    case 'J':
 +        return "AREA=JPN\r\nMODEL=RVL-001(JPN)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LJ\r\nSERNO=000000000\r\n"
 +               "VIDEO=NTSC\r\nGAME=JP\r\n";
++    case 'K':
++        return "AREA=KOR\r\nMODEL=RVL-001(KOR)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LKM\r\nSERNO=000000000\r\n"
++               "VIDEO=NTSC\r\nGAME=KR\r\n";
 +    default:
 +        return "AREA=USA\r\nMODEL=RVL-001(USA)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LU\r\nSERNO=000000000\r\n"
 +               "VIDEO=NTSC\r\nGAME=US\r\n";
@@ -2756,6 +2872,7 @@ index 75b67f7..84cf8dc 100644
 +    switch (region) {
 +    case 'P': return "EUR/PAL";
 +    case 'J': return "JPN/NTSC-J";
++    case 'K': return "KOR/NTSC-K";
 +    default:  return "USA/NTSC-U";
 +    }
 +}
@@ -2771,7 +2888,7 @@ index 75b67f7..84cf8dc 100644
          f[i] = c ^ static_cast<std::uint8_t>(key);
          key = key << 1 | key >> 31;
      }
-@@ -445,10 +580,172 @@ void ensure_file(const std::string& nand, const std::vector<std::uint8_t>& conte
+@@ -445,10 +584,172 @@ void ensure_file(const std::string& nand, const std::vector<std::uint8_t>& conte
      }
  }
  
@@ -2944,7 +3061,7 @@ index 75b67f7..84cf8dc 100644
      char id[9];
      std::snprintf(id, sizeof id, "%08x", static_cast<unsigned>(title().id >> 32));
      title_hi = id;
-@@ -459,8 +756,21 @@ void add_fs(const std::string& nand) {
+@@ -459,8 +760,21 @@ void add_fs(const std::string& nand) {
          throw std::runtime_error("the NAND folder " + root + " does not exist");
      if (!make_dirs(root + "/data") || !make_dirs(root + "/tmp") || !make_dirs(root + "/sys"))
          throw std::runtime_error("cannot create folders in the NAND folder " + root);

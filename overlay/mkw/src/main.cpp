@@ -21,13 +21,13 @@ int env_int(const char* name, int fallback, int min_val, int max_val) {
 int main(int argc, char** argv) {
     gcrt::GameInfo game{};
     game.title = "Mario Kart Wii";
-    // RMCE01/RMCP01/RMCJ01 use 480-row/456-row EFB modes; 480 covers both without clipping.
+    // RMCE01/RMCP01/RMCJ01/RMCK01 use 480-row/456-row EFB modes; 480 covers both without clipping.
     game.efb_height = env_int("MKW_EFB_HEIGHT", 480, 240, 528);
     // Automatic discovery scans main.dol plus disc REL modules (StaticR.rel) and
     // translates StaticR.rel when OSLink runs via OSNotifyLink.
     game.symbols = nullptr;
     game.config = "mkw.cfg";
-    game.disc_name = "Mario Kart Wii (USA / PAL / JPN)";
+    game.disc_name = "Mario Kart Wii (USA / PAL / JPN / KOR)";
     // Match Nintendo-labeled face buttons (A east, B south, X north, Y west) with L/R triggers.
     game.controls = gcrt::Controls::gamecube_by_label;
 

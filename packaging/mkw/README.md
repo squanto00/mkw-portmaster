@@ -1,10 +1,10 @@
-# Mario Kart Wii (`RMCE01` / `RMCP01` / `RMCJ01`) — Experimental PortMaster Build (MiniLoong Pocket 1 / dArkOS)
+# Mario Kart Wii (`RMCE01` / `RMCP01` / `RMCJ01` / `RMCK01`) — Experimental PortMaster Build (MiniLoong Pocket 1 / dArkOS)
 
 This is an **experimental**, community-built native AArch64 PortMaster package targeting the **MiniLoong Pocket 1** (Rockchip RK3566, Cortex-A55, Mali-G52, 1 GB RAM) running **dArkOS**.
 
 It combines:
 - **`gekko-recomp`** (from `Producdevity` / `kirklandsig/h700-ports`): translates your disc's PowerPC `main.dol` and `StaticR.rel` straight to AArch64 machine code on first launch (no emulator/JIT at runtime, no 20 GB PC build).
-- **`Starlet`** (OpenGL ES 3.1 + `starlet::ios` + `starlet::dsp` `ax_wii`): lightweight Mali-friendly graphics/audio/IOS layer designed for ~1 GB RAM handhelds. Automatically writes `setting.txt` and default `SYSCONF` language to match `RMCE01` (USA), `RMCP01` (PAL), or `RMCJ01` (NTSC-J).
+- **`Starlet`** (OpenGL ES 3.1 + `starlet::ios` + `starlet::dsp` `ax_wii`): lightweight Mali-friendly graphics/audio/IOS layer designed for ~1 GB RAM handhelds. Automatically writes `setting.txt` and default `SYSCONF` language to match `RMCE01` (USA), `RMCP01` (PAL), `RMCJ01` (NTSC-J), or `RMCK01` (NTSC-K / Korea).
 - **`WiiCompiled` (`patchzyy/Wiicompiled`) reference integration**: offline IOS device behavior (`/dev/sha`, `/dev/net/kd/time`, `/dev/net/kd/request`, `/dev/net/ncd/manage`) and `RMCE01` layout metadata.
 
 **No copyrighted Nintendo code, game assets, or disc images are included.** Online play (Nintendo WFC / Retro WFC) is **not** implemented; `/dev/net/ncd/manage` reports offline/disconnected.
@@ -14,9 +14,9 @@ It combines:
 ## Status / Honest Expectations (including Retro Rewind)
 
 Verified on **MiniLoong Pocket 1** (`RMCE01` USA): boots, creates saves/licenses, and runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot; `59.9 fps` menus and `37.0–39.0 fps` steady with warm shader cache).
-- **Regions:** Supports **USA (`RMCE01`)**, **PAL (`RMCP01`)**, and **NTSC-J (`RMCJ01`)** via auto-discovery + automatic `setting.txt` configuration. Only `RMCE01` has been hardware-tested so far.
+- **Regions:** Supports **USA (`RMCE01`)**, **PAL (`RMCP01`)**, **NTSC-J (`RMCJ01`)**, and **NTSC-K (`RMCK01`)** simultaneously in `baserom/` with Launcher switching, **Dump All Found to Cache**, and automatic per-region save isolation (shared `saves/miis/`). Only `RMCE01` has been hardware-tested so far.
 - **Retro Rewind** needs extra support for `Code.pul` (Kamek/Pulsar runtime code) + Riivolution overlays — not implemented yet.
-- First launch takes ~25–60 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/`.
+- First launch of an uncached region takes ~25–60 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/<ID>.gcbe`.
 - Try **Frame Rate Cap = `30 FPS`** in Settings (or `MKW_DRAW_RATE=30` in `mkw.env`) if frame pacing is uneven.
 
 ---
@@ -26,13 +26,16 @@ Verified on **MiniLoong Pocket 1** (`RMCE01` USA): boots, creates saves/licenses
 1. Copy **both** `Mario Kart Wii.sh` and the `mkw/` folder into your PortMaster ports directory:
    - Single SD card: `/roms/ports/`
    - Second SD card (if used): `/roms2/ports/`
-2. Convert your legally dumped **USA (`RMCE01`), PAL (`RMCP01`), or NTSC-J (`RMCJ01`) Mario Kart Wii `.iso`** to **`.rvz` with Zstandard compression**:
+2. Convert your legally dumped **USA (`RMCE01`), PAL (`RMCP01`), NTSC-J (`RMCJ01`), or NTSC-K (`RMCK01`) Mario Kart Wii `.iso`** to **`.rvz` with Zstandard compression**:
    - In [Dolphin](https://dolphin-emu.org/): right-click the game → **Convert File** → Format: **RVZ**, Compression: **Zstandard**.
    - *(Plain `.iso`, `.wbfs`, `.gcz`, `.ciso`, and `.nkit` images are NOT supported by `starlet::disc`.)*
-3. Copy the `.rvz` file into `ports/mkw/baserom/` as **`disc.rvz`** (any `.rvz`/`.wia` filename in `ports/mkw/baserom/` works).
+3. Copy one or **all 4** `.rvz`/`.wia` files into `ports/mkw/baserom/`:
+   - Recommended subfolders: `baserom/ntsc-u/`, `baserom/pal/`, `baserom/ntsc-j/`, `baserom/ntsc-k/`
+   - Or flat inside `ports/mkw/baserom/` (any `.rvz`/`.wia` filename works).
 4. Refresh the Ports list in EmulationStation and launch **Mario Kart Wii**.
+5. Open **Regions / Discs** in the Launcher to switch releases or pre-translate all detected discs into `cache/<ID>.gcbe`.
 
-Saves live in `ports/mkw/saves/nand/`. Translated code and shader caches live in `ports/mkw/cache/`.
+Saves live in `ports/mkw/saves/nand/` (and `ports/mkw/saves/regions/<ID>/` for additional regions so `rksys.dat` and `SYSCONF` never collide; `ports/mkw/saves/miis/` is shared). Translated code and shader caches live in `ports/mkw/cache/`.
 
 ---
 
@@ -55,10 +58,11 @@ Saves live in `ports/mkw/saves/nand/`. Translated code and shader caches live in
 
 ### Built-in Handheld Launcher
 On launch, a fullscreen menu opens before the game boots:
-- **Play Mario Kart Wii** (`RMCE01`) — start the game immediately.
+- **Play Mario Kart Wii** (`USA/PAL/JPN/KOR`) — start the selected release immediately (`Left`/`Right` quick-cycles found discs).
+- **Regions / Discs** — manage all 4 regions (`RMCE01`, `RMCP01`, `RMCJ01`, `RMCK01`), switch active release (`launcher.cfg`: `region = ...`), **Dump All Found to Cache**, **Dump Active to Cache**, or **Rescan `baserom/`** (`Y` dumps the highlighted region). Warns on unsupported `.iso`/`.wbfs`/`.gcz` images.
 - **Retro Rewind** — placeholder (`COMING SOON`; not implemented yet).
 - **Controls & Remap** — remap all 12 GameCube buttons, switch between `Default` and `Comfort` presets, toggle `D-pad as Stick`, and tune stick deadzone / analog trigger modes. Saves to `ports/mkw/controls.cfg`.
-- **Licenses & Import Mii** — rename occupied `saves/nand/data/rksys.dat` license slots with uppercase/lowercase (`abc`/`ABC`) OSK support, syncing the linked Mii name in `saves/nand/menu/FaceLib/RFL_DB.dat` (creating a valid database and regular Mii entry if missing or if the slot points to a built-in Guest Mii). Use **Import Mii** to drop your own `.mii`/`.mae`/`.miigx`/`.rcd` (74-byte), `.rsd` (76-byte CRC-16), or full `RFL_DB.dat` (779,968-byte) files into `ports/mkw/saves/miis/` and import them (even before creating a save; `L/R` optionally links a single Mii to License Slot 1–4). Validated by magic/CRC with one-time `.bak` backups and atomic writes.
+- **Licenses & Import Mii** — rename occupied license slots in the active region's `rksys.dat` with uppercase/lowercase (`abc`/`ABC`) OSK support, syncing the linked Mii name in that region's `RFL_DB.dat`. Use **Import Mii** to drop your own `.mii`/`.mae`/`.miigx`/`.rcd` (74-byte), `.rsd` (76-byte CRC-16), or full `RFL_DB.dat` (779,968-byte) files into shared `ports/mkw/saves/miis/` and import them into the active region (even before creating a save; `L/R` optionally links a single Mii to License Slot 1–4). Validated by magic/CRC with one-time `.bak` backups and atomic writes.
 - **Prebuild Shaders** — compiles every listed shader in `cache/programs.list` (and any shipped `programs.list`) behind a progress bar before launching the game, then returns to the Launcher with a summary.
 - **Settings** — configure Frame Rate Cap (`AUTO` / `30 FPS`), Render Quality (`0.5X` / `1X` / `1.5X` / `2X` — `1.5X`/`2X` experimental; use `GPU FAST`), EFB Height (`480` / `456`), GL Task Queue (`AUTO` / `1..4`), Show FPS (`Select+D-Down` / `F3`), Shader Mode (`BACKGROUND` / `SYNC (NO SKIP)`), Copy Mode (`GPU FAST` / `CPU SYNC (DIAG)`), Copy Diag Dump (`saves/diag/` PNGs + EFB-copy / Mii portrait-pass register log), IOS Trace Log, and whether to show the launcher on boot (if turned off, hold **L1** at launch to open it). Saves to `ports/mkw/launcher.cfg`.
 - **Check Updates** — runs inside the Launcher with three pit-stop status frames (`READY, SET, GO! CHECK GITHUB`, `OH NO! THERE IS A CRASH!`, `CLEAR TO LEAVE THE PITSTOP!`), verifies the SHA-256 digest and zip integrity, updates program files + `Mario Kart Wii.sh` in place while preserving `baserom/`, `saves/`, `cache/`, `controls.cfg`, `launcher.cfg`, `mkw.env`, and logs, then relaunches cleanly.

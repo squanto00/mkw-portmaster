@@ -1,8 +1,29 @@
-Place your legally dumped USA/NTSC-U (RMCE01) Mario Kart Wii disc image in this baserom/ folder as:
+Place your legally dumped Mario Kart Wii disc images (.rvz or .wia) in this
+baserom/ folder — you can keep ALL 4 regions at once:
 
-  disc.rvz
+  Option A — Subfolders (recommended):
+    baserom/ntsc-u/RMCE01.rvz   (USA / NTSC-U)
+    baserom/pal/RMCP01.rvz      (EUR / PAL)
+    baserom/ntsc-j/RMCJ01.rvz   (JPN / NTSC-J)
+    baserom/ntsc-k/RMCK01.rvz   (KOR / NTSC-K)
 
-(Any .rvz or .wia filename inside baserom/ will also be detected automatically.)
+  Option B — Flat in baserom/ (any filenames):
+    baserom/disc.rvz
+    baserom/mkw-usa.rvz
+    baserom/mkw-pal.rvz
+    baserom/mkw-jpn.rvz
+    baserom/mkw-kor.rvz
 
-Convert .iso / .wbfs / .gcz to RVZ (Zstandard compression) in Dolphin:
+The launcher reads each disc header automatically, lets you switch between
+available releases, and can dump/cache each region's recompiled code into
+cache/<ID>.gcbe (RMCE01.gcbe, RMCP01.gcbe, RMCJ01.gcbe, RMCK01.gcbe).
+
+Saves are kept separate per region when multiple regions are used so
+rksys.dat and SYSCONF default language never collide, while saves/miis/
+stays shared across all regions.
+
+Supported formats: .rvz and .wia (Zstandard RVZ recommended).
+Convert .iso / .wbfs / .gcz / .ciso in Dolphin:
   Right-click game -> Convert File -> Format: RVZ, Compression: Zstandard
+(Plain Wii .iso/.wbfs/.gcz images keep partitions encrypted; no keys or
+Nintendo files are bundled with this port.)

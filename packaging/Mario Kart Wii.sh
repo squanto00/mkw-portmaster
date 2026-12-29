@@ -33,7 +33,7 @@ else
 fi
 
 cd "$GAMEDIR" || exit 1
-mkdir -p "$GAMEDIR/baserom" "$GAMEDIR/saves" "$GAMEDIR/cache"
+mkdir -p "$GAMEDIR/baserom/ntsc-u" "$GAMEDIR/baserom/pal" "$GAMEDIR/baserom/ntsc-j" "$GAMEDIR/baserom/ntsc-k" "$GAMEDIR/saves" "$GAMEDIR/cache"
 
 # Optional user overrides (MKW_DRAW_RATE, MKW_EFB_HEIGHT, GCRT_IOS_TRACE, etc.).
 if [ -f "$GAMEDIR/mkw.env" ]; then
@@ -46,7 +46,7 @@ if [ -s "$LOG" ]; then
   cp -f "$LOG" "$GAMEDIR/log.prev.txt" 2>/dev/null || true
 fi
 : > "$LOG"
-echo "=== Mario Kart Wii (USA/PAL/NTSC-J) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
+echo "=== Mario Kart Wii (USA/PAL/NTSC-J/NTSC-K) PortMaster launch $(date -u '+%Y-%m-%dT%H:%M:%SZ') ===" >> "$LOG"
 echo "GAMEDIR=$GAMEDIR CFW=${CFW_NAME:-unknown} DEVICE=${DEVICE_NAME:-unknown}" >> "$LOG"
 
 # Hold CPU/GPU at top non-overclocked frequencies during gameplay and restore on exit.
@@ -94,34 +94,54 @@ for gpu_dir in /sys/class/devfreq/fde60000.gpu /sys/class/devfreq/gpu /sys/class
   fi
 done
 
-# Locate the user's USA (RMCE01), PAL (RMCP01), or NTSC-J (RMCJ01) disc image (.rvz or .wia).
-# Prefer baserom/, with fallback to the port root directory.
+# Locate a seed USA (RMCE01), PAL (RMCP01), NTSC-J (RMCJ01), or NTSC-K (RMCK01) disc image (.rvz or .wia).
+# Search baserom/, its 1-level subfolders (ntsc-u/, pal/, ntsc-j/, ntsc-k/, etc.), and port root fallback.
+# The launcher inspects all discovered disc headers directly and switches regions via launcher.cfg.
 DISC=""
-for dir in "$GAMEDIR/baserom" "$GAMEDIR"; do
-  for candidate in "$dir/disc.rvz" "$dir/disc.wia" "$dir/DISC.RVZ" "$dir/DISC.WIA"; do
+PREF_REGION=""
+if [ -f "$GAMEDIR/launcher.cfg" ]; then
+  PREF_REGION="$(awk -F= '/^[[:space:]]*region[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print tolower($2)}' "$GAMEDIR/launcher.cfg" | tail -n 1)"
+fi
+search_dirs=("$GAMEDIR/baserom")
+case "$PREF_REGION" in
+  rmce01|usa|ntsc-u|ntscu) search_dirs=("$GAMEDIR/baserom/ntsc-u" "$GAMEDIR/baserom/usa" "${search_dirs[@]}") ;;
+  rmcp01|pal|eur|eu)       search_dirs=("$GAMEDIR/baserom/pal" "$GAMEDIR/baserom/eur" "${search_dirs[@]}") ;;
+  rmcj01|jpn|ntsc-j|ntscj) search_dirs=("$GAMEDIR/baserom/ntsc-j" "$GAMEDIR/baserom/jpn" "${search_dirs[@]}") ;;
+  rmck01|kor|ntsc-k|ntsck) search_dirs=("$GAMEDIR/baserom/ntsc-k" "$GAMEDIR/baserom/kor" "${search_dirs[@]}") ;;
+esac
+shopt -s nullglob nocaseglob
+for sub in "$GAMEDIR/baserom"/*/; do
+  search_dirs+=("${sub%/}")
+done
+search_dirs+=("$GAMEDIR")
+shopt -u nullglob nocaseglob
+
+shopt -s nullglob nocaseglob
+for dir in "${search_dirs[@]}"; do
+  [ -d "$dir" ] || continue
+  for candidate in "$dir/disc.rvz" "$dir/disc.wia"; do
     if [ -f "$candidate" ]; then
       DISC="$candidate"
       break 2
     fi
   done
-  shopt -s nullglob nocaseglob
   matches=("$dir"/*.rvz "$dir"/*.wia)
-  shopt -u nullglob nocaseglob
   if [ "${#matches[@]}" -ge 1 ]; then
     DISC="${matches[0]}"
     break
   fi
 done
+shopt -u nullglob nocaseglob
 
 if [ -z "$DISC" ]; then
-  MSG="No Mario Kart Wii .rvz or .wia disc image found in $GAMEDIR/baserom. Convert your USA (RMCE01), PAL (RMCP01), or NTSC-J (RMCJ01) ISO to RVZ (Zstandard) in Dolphin and copy it there as disc.rvz."
+  MSG="No Mario Kart Wii .rvz or .wia disc image found in $GAMEDIR/baserom (or ntsc-u/, pal/, ntsc-j/, ntsc-k/). Convert your USA (RMCE01), PAL (RMCP01), NTSC-J (RMCJ01), or NTSC-K (RMCK01) ISO to RVZ (Zstandard) in Dolphin and copy it there."
   echo "$MSG" | tee -a "$LOG" >&2
   shopt -s nullglob nocaseglob
-  bad=("$GAMEDIR/baserom"/*.iso "$GAMEDIR/baserom"/*.wbfs "$GAMEDIR/baserom"/*.gcz "$GAMEDIR/baserom"/*.ciso "$GAMEDIR"/*.iso "$GAMEDIR"/*.wbfs "$GAMEDIR"/*.gcz "$GAMEDIR"/*.ciso)
+  bad=("$GAMEDIR/baserom"/*.iso "$GAMEDIR/baserom"/*.wbfs "$GAMEDIR/baserom"/*.gcz "$GAMEDIR/baserom"/*.ciso "$GAMEDIR/baserom"/*/*.iso "$GAMEDIR/baserom"/*/*.wbfs "$GAMEDIR/baserom"/*/*.gcz "$GAMEDIR/baserom"/*/*.ciso "$GAMEDIR"/*.iso "$GAMEDIR"/*.wbfs "$GAMEDIR"/*.gcz "$GAMEDIR"/*.ciso)
   shopt -u nullglob nocaseglob
-  if [ "${#bad[@]}" -ge 1 ]; then
-    echo "Detected unsupported image format: ${bad[0]} (convert to Zstandard .rvz in Dolphin)." | tee -a "$LOG" >&2
-  fi
+  for b in "${bad[@]}"; do
+    echo "Detected unsupported image format: $b (convert to Zstandard .rvz in Dolphin)." | tee -a "$LOG" >&2
+  done
   if command -v pm_message >/dev/null 2>&1; then
     pm_message "$MSG"
     sleep 6
@@ -129,7 +149,7 @@ if [ -z "$DISC" ]; then
   exit 1
 fi
 
-echo "Using disc image: $DISC" >> "$LOG"
+echo "Seed disc image: $DISC (preferred region: ${PREF_REGION:-auto})" >> "$LOG"
 
 # Starlet configures setting.txt automatically from the disc's region (USA/RMCE01, EUR/RMCP01, JPN/RMCJ01).
 
