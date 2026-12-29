@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta (`v0.1.0-beta.22`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded, **Exit to Launcher**, **minimap transparency fix**, and **`Import Mii`** verified on hardware), and **Check Updates** verified end-to-end (`v0.1.0-beta.20 → v0.1.0-beta.21`). `v0.1.0-beta.22` adds a full **4-region manager** (`RMCE01` NTSC-U, `RMCP01` PAL, `RMCJ01` NTSC-J, **`RMCK01` NTSC-K / Korea**) so you can keep all 4 discs inside `baserom/`, dump/cache each region to `cache/<ID>.gcbe`, and switch between releases in the Launcher (with backward-compatible per-region save isolation and shared `saves/miis/`). Also expands the `RMCE01`-only `rfl_diag.cpp` diagnostic hook after `v0.1.0-beta.21` showed identical `r3[00..7f]`/`r4[00..3f]` inputs across dropped `GLASSES`/`MASK` calls. *(Host/CI-built; hardware verification of `v0.1.0-beta.22` pending.)*
+> **Status: Beta (`v0.1.0-beta.23`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded, **Exit to Launcher**, **minimap transparency fix**, **`Import Mii`**, and **4-region switching/booting across `RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`** verified on hardware), and **Check Updates** verified end-to-end (`v0.1.0-beta.20 → v0.1.0-beta.21`). `v0.1.0-beta.23` fixes a missing `WPAR` (`SPR 921`) write-gather pipe reset in `gekko-recomp` uncovered by `v0.1.0-beta.22`'s `rfl_diag` log (where `0..28` leftover `0x00` bytes were shifting `RFLiCharModelRes` display lists across all 4 regions). Keeps `rfl_diag.cpp` + opt-in `WPAR`/`PI_FIFO_WP` logging active under `copy_diag = on` for hardware confirmation. *(Host/CI-built; hardware verification of `v0.1.0-beta.23` pending.)*
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (`RMCE01` USA, `RMCP01` PAL, `RMCJ01` NTSC-J, `RMCK01` NTSC-K)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -11,7 +11,7 @@ A native Linux AArch64 PortMaster package for **Mario Kart Wii (`RMCE01` USA, `R
 ## Features
 
 - **Native AArch64 static/ahead-of-time recompilation** — translates your disc's `main.dol` (9,302 functions in ~9 s, ~74 MiB peak RSS on RK3566) and `StaticR.rel` (17,007 functions in ~12 s) directly on first launch and caches them in `ports/mkw/cache/`. No emulator or JIT at runtime.
-- **4-region disc manager (`USA RMCE01`, `PAL RMCP01`, `NTSC-J RMCJ01`, `NTSC-K RMCK01`)** — keep all 4 user-supplied `.rvz`/`.wia` discs in `baserom/` (in `baserom/ntsc-u/`, `baserom/pal/`, `baserom/ntsc-j/`, `baserom/ntsc-k/` or flat with any filename). Scans real disc headers, shows cache status (`CACHED` vs `NOT DUMPED`), lets you dump any/all found discs to `cache/<ID>.gcbe` before launching, persists the active release in `launcher.cfg` (`region = ...`), configures `setting.txt` (`AREA`, `MODEL`, `CODE`, `VIDEO`, `GAME`) and fresh `SYSCONF` language (`IPL.LNG`: `0`=JPN, `1`=USA/PAL, `9`=KOR), and keeps saves isolated per region (zero migration for existing `saves/nand/`!) while sharing `saves/miis/`. *(Only `RMCE01` has been hardware-tested so far; `RMCP01`, `RMCJ01`, and `RMCK01` are ready for community testing.)*
+- **4-region disc manager (`USA RMCE01`, `PAL RMCP01`, `NTSC-J RMCJ01`, `NTSC-K RMCK01`)** — keep all 4 user-supplied `.rvz`/`.wia` discs in `baserom/` (in `baserom/ntsc-u/`, `baserom/pal/`, `baserom/ntsc-j/`, `baserom/ntsc-k/` or flat with any filename). Scans real disc headers, shows cache status (`CACHED` vs `NOT DUMPED`), lets you dump any/all found discs to `cache/<ID>.gcbe` before launching, persists the active release in `launcher.cfg` (`region = ...`), configures `setting.txt` (`AREA`, `MODEL`, `CODE`, `VIDEO`, `GAME`) and fresh `SYSCONF` language (`IPL.LNG`: `0`=JPN, `1`=USA/PAL, `9`=KOR), and keeps saves isolated per region (zero migration for existing `saves/nand/`!) while sharing `saves/miis/`. *(All 4 regions verified booting and switching on MiniLoong Pocket 1 in `v0.1.0-beta.22`.)*
 - **Lightweight OpenGL ES 3.1 renderer (`Starlet`)** — tailored for Mali-G52 and 1 GB RAM handhelds (`960×720` native on MiniLoong Pocket 1, `AX (Wii)` ALSA audio at 32 kHz).
 - **Offline Wii IOS services** — `/dev/sha` (RFC 3174 SHA-1), `/dev/net/kd/time`, `/dev/net/kd/request`, `/dev/net/ncd/manage` (reports offline cleanly), Wii NAND skeleton directory creation, automatic `RFL_Res.dat` seeding from your disc's `/contents/RFLRes01.arc`, and Dolphin's default `shared2/wc24` bootstrap tree.
 - **Built-in fullscreen Handheld Launcher** (opens before booting the game):
@@ -76,7 +76,7 @@ First launch of an uncached region takes ~25–60 s while `main.dol` and `Static
 
 | Device | SoC / GPU / RAM | CFW | Status |
 | --- | --- | --- | --- |
-| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, verifiable Grand Prix race (`36.0 fps` screenshot; `37.0–39.0 fps` steady warm cache, `59.9 fps` menus); `RMCE01` tested (`RMCP01`/`RMCJ01`/`RMCK01` pending test) |
+| MiniLoong Pocket 1 | RK3566 / Mali-G52 / 1 GB | dArkOS (Debian 13) | Boots, saves, verifiable Grand Prix race (`36.0 fps` screenshot; `37.0–39.0 fps` steady warm cache, `59.9 fps` menus); all 4 regions (`RMCE01`/`RMCP01`/`RMCJ01`/`RMCK01`) verified booting |
 
 Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX, muOS) may also work with minor launcher adjustments — reports and PRs are welcome!
 
@@ -91,12 +91,12 @@ Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX,
 ## Roadmap
 
 - [x] Fix minimap opaque white-square alpha bug (`v0.1.0-beta.18`, verified on hardware and in `copy_diag #9`)
-- [ ] Fix missing 2D Mii eyes/eyebrows/mouth (`v0.1.0-beta.21` proved `r3[00..7f]`/`r4[00..3f]` identical across dropped `GLASSES`/`MASK` calls; `v0.1.0-beta.22` expands `rfl_diag.cpp` to hash/snapshot `*(r3+0x68)` `RFLiCharModelRes`, `*(r3+0x6c)` `maskTexObj`, `*(r3+0x70)`, `r3[0x80..0xff]`, `r2`/`r13`/`cr`/`fpscr`, and `gc_gp.fill`)
+- [ ] Fix missing 2D Mii eyes/eyebrows/mouth (`v0.1.0-beta.22` caught `0..28` leading `0x00` bytes shifting `RFLiCharModelRes` display lists across reloads; `v0.1.0-beta.23` implements the missing `WPAR`/`SPR 921` write-gather reset in `gekko-recomp`, pending hardware confirmation across all 4 regions)
 - [ ] Bundle starter `programs.list` once uploaded from hardware testing
 - [ ] Collect & optimize in-race RK3566/Mali-G52 performance metrics (and revisit `1.5x` / `2x` scaling afterward)
 - [ ] **Retro Rewind** support (`Code.pul` static translation at `0x80394F60` / `0x81800000` + `RetroRewind6.xml` Riivolution overlays)
 - [ ] Optional **Retro WFC** online support (`/dev/net/ip/top` + `/dev/net/ssl`) if race pacing holds steady 60 fps
-- [x] Multi-region **4-disc manager** (`RMCE01` NTSC-U, `RMCP01` PAL, `RMCJ01` NTSC-J, `RMCK01` NTSC-K) with `baserom/` subfolders, dump-to-cache, release switching, and per-region save isolation *(hardware verification pending)*
+- [x] Multi-region **4-disc manager** (`RMCE01` NTSC-U, `RMCP01` PAL, `RMCJ01` NTSC-J, `RMCK01` NTSC-K) with `baserom/` subfolders, dump-to-cache, release switching, and per-region save isolation *(verified booting & switching on hardware in `v0.1.0-beta.22`)*
 
 ---
 

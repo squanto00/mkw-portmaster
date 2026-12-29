@@ -886,6 +886,43 @@ index b11655f..5d4d960 100644
 +MiiDrawCounts mii_draw_counts();
 +
  } // namespace gcrt
+diff --git a/engine/gekko-recomp/runtime/src/cpu.cpp b/engine/gekko-recomp/runtime/src/cpu.cpp
+index 10f1daa..79bf91f 100644
+--- a/engine/gekko-recomp/runtime/src/cpu.cpp
++++ b/engine/gekko-recomp/runtime/src/cpu.cpp
+@@ -275,7 +275,9 @@ uint32_t gc_mfspr(gc_ctx*, uint32_t n) {
+     case 22: return read_dec();
+     case 268: return static_cast<uint32_t>(timebase());
+     case 269: return static_cast<uint32_t>(timebase() >> 32);
+-    case 921: return sprs[921] & ~1u;   // WPAR: gather buffer always drained
++    case 921:
++        if (gc_gp.fill >= 32) gc_gather_burst();
++        return sprs[921] & ~1u;   // WPAR: complete bursts drained (BNE = 0)
+     default: return sprs[n & 1023];
+     }
+ }
+@@ -290,6 +292,21 @@ void gc_mtspr(gc_ctx* c, uint32_t n, uint32_t value) {
+     case 22: write_dec(value); return;
+     case 284: set_timebase((timebase() & 0xFFFFFFFF00000000ull) | value); return;
+     case 285: set_timebase((timebase() & 0xFFFFFFFFull) | (std::uint64_t(value) << 32)); return;
++    case 921: {
++        // Writing WPAR invalidates any partial burst (<32 bytes) still sitting in the
++        // write-gather buffer. Complete 32-byte bursts would already have left the pipe
++        // on hardware, so flush them first when GC_GATHER_BATCH > 32.
++        if (gc_gp.fill >= 32) gc_gather_burst();
++        static const bool log_wpar = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
++        static unsigned wpar_logs = 0;
++        if (log_wpar && wpar_logs < 24 && gc_gp.fill != 0) {
++            ++wpar_logs;
++            log("gcrt: WPAR reset val=%08x discarded %u pending bytes\n", value, gc_gp.fill);
++        }
++        gc_gp.fill = 0;
++        sprs[921] = value & ~1u;
++        return;
++    }
+     case 923:
+         sprs[923] = value;
+         if (value & 2) locked_cache_dma();
 diff --git a/engine/gekko-recomp/runtime/src/gx.cpp b/engine/gekko-recomp/runtime/src/gx.cpp
 index 8b1d225..3407c23 100644
 --- a/engine/gekko-recomp/runtime/src/gx.cpp
@@ -1233,10 +1270,18 @@ index 94daa7b..cbaf91b 100644
      auto it = xfbs.find(address);
      if (it == xfbs.end()) return false;
 diff --git a/engine/gekko-recomp/runtime/src/io.cpp b/engine/gekko-recomp/runtime/src/io.cpp
-index 1e52139..936a7dc 100644
+index 1e52139..d973746 100644
 --- a/engine/gekko-recomp/runtime/src/io.cpp
 +++ b/engine/gekko-recomp/runtime/src/io.cpp
-@@ -33,12 +33,14 @@ struct ProcessorInterface final : Device {
+@@ -3,6 +3,7 @@
+ #include "gcrt/io.hpp"
+ #include "gcrt/runtime.hpp"
+ 
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
+ 
+@@ -33,12 +34,24 @@ struct ProcessorInterface final : Device {
          }
      }
      void write32(std::uint32_t o, std::uint32_t v) override {
@@ -1250,10 +1295,50 @@ index 1e52139..936a7dc 100644
 -        case 0x14: fifo_write = v & 0x07FFFFE0u; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
 +        case 0x0C: fifo_base = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
 +        case 0x10: fifo_end = v & addr_mask; if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
-+        case 0x14: fifo_write = v & (addr_mask | wrap_bit); if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write); break;
++        case 0x14: {
++            fifo_write = v & (addr_mask | wrap_bit);
++            static const bool log_fifo = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
++            static unsigned fifo_logs = 0;
++            if (log_fifo && fifo_logs < 24 && gc_gp.fill != 0) {
++                ++fifo_logs;
++                log("pi: FIFO_WP=%08x with %u pending gather bytes\n", fifo_write, gc_gp.fill);
++            }
++            if (pipe) pipe->set_cpu_fifo(fifo_base, fifo_end, fifo_write);
++            break;
++        }
          case 0x24: reset = v; break;
          default: break;
          }
+diff --git a/engine/gekko-recomp/tests/gx_sync_run.cpp b/engine/gekko-recomp/tests/gx_sync_run.cpp
+index 6c8c22f..b54c0ad 100644
+--- a/engine/gekko-recomp/tests/gx_sync_run.cpp
++++ b/engine/gekko-recomp/tests/gx_sync_run.cpp
+@@ -186,6 +186,25 @@ int main() {
+     gcrt::gx_drain();
+     check(fake.fed == 64, "queued bursts reach the backend");
+     check(read_ptr() == base + 64 && distance() == 0, "read pointer catches up with the write pointer");
++
++    // Writing WPAR (SPR 921) flushes complete 32-byte bursts and discards any partial
++    // tail (<32 bytes), so redirecting PI_FIFO_WP never prepends leftover padding.
++    constexpr std::uint32_t dl_base = 0x00120000u, dl_end = 0x00121000u - 32;
++    const std::uint64_t fed_before = fake.fed;
++    for (int i = 0; i < 10; ++i) gcrt::write32(0xCC008000u, 0x11223344u); // 40 bytes = 32 + 8 tail
++    check(gc_gp.fill == 40, "batch holds burst plus 8-byte partial tail before WPAR write");
++    gc_mtspr(nullptr, 921, 0x0C008000u);
++    check(gc_gp.fill == 0, "mtspr WPAR clears partial gather-pipe tail");
++    check(gc_mfspr(nullptr, 921) == 0x0C008000u, "mfspr WPAR returns address with BNE clear");
++    gcrt::gx_drain();
++    check(fake.fed == fed_before + 32, "mtspr WPAR flushes only complete 32-byte burst");
++    gcrt::write16(0xCC000002u, 0x00); // unlink GP FIFO while redirecting into dl_base
++    gcrt::write32(0xCC00300Cu, dl_base);
++    gcrt::write32(0xCC003010u, dl_end);
++    gcrt::write32(0xCC003014u, dl_base);
++    for (int i = 0; i < 8; ++i) gcrt::write32(0xCC008000u, 0xAABBCCDDu); // exact 32-byte DL burst
++    gcrt::gx_drain();
++    check(gcrt::read32(0x80000000u | dl_base) == 0xAABBCCDDu, "redirected FIFO starts at byte 0 with no leftover prefix");
+     if (failures) return 1;
+     std::printf("gx sync: ok\n");
+     return 0;
 diff --git a/engine/starlet/include/starlet/gx/decoder.hpp b/engine/starlet/include/starlet/gx/decoder.hpp
 index 23191ba..3350fc5 100644
 --- a/engine/starlet/include/starlet/gx/decoder.hpp

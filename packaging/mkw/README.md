@@ -14,7 +14,7 @@ It combines:
 ## Status / Honest Expectations (including Retro Rewind)
 
 Verified on **MiniLoong Pocket 1** (`RMCE01` USA): boots, creates saves/licenses, and runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot; `59.9 fps` menus and `37.0–39.0 fps` steady with warm shader cache).
-- **Regions:** Supports **USA (`RMCE01`)**, **PAL (`RMCP01`)**, **NTSC-J (`RMCJ01`)**, and **NTSC-K (`RMCK01`)** simultaneously in `baserom/` with Launcher switching, **Dump All Found to Cache**, and automatic per-region save isolation (shared `saves/miis/`). Only `RMCE01` has been hardware-tested so far.
+- **Regions:** Supports **USA (`RMCE01`)**, **PAL (`RMCP01`)**, **NTSC-J (`RMCJ01`)**, and **NTSC-K (`RMCK01`)** simultaneously in `baserom/` with Launcher switching, **Dump All Found to Cache**, and automatic per-region save isolation (shared `saves/miis/`). All 4 regions verified booting and switching on hardware in `v0.1.0-beta.22`.
 - **Retro Rewind** needs extra support for `Code.pul` (Kamek/Pulsar runtime code) + Riivolution overlays — not implemented yet.
 - First launch of an uncached region takes ~25–60 seconds while `gekko-recomp` translates `main.dol` and `StaticR.rel` into `cache/<ID>.gcbe`.
 - Try **Frame Rate Cap = `30 FPS`** in Settings (or `MKW_DRAW_RATE=30` in `mkw.env`) if frame pacing is uneven.
