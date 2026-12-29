@@ -79,7 +79,9 @@ On launch, a fullscreen menu opens before the game boots:
    - `export MKW_DRAW_RATE=30` — cap rendered frames to 30 fps while keeping full-rate simulation.
    - `export MKW_EFB_HEIGHT=456` — switch EFB height from 480 to 456.
    - `export MKW_QUEUED_TASKS=2` — deeper GL task queue.
-   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus EFB-copy and Mii portrait-pass register logs in `log.txt`).
+   - `export GCRT_COPY_DIAG=1` — dump EFB/copy diagnostic PNGs and stats into `ports/mkw/saves/diag/` (plus Mii draw/copy timeline, stamp-mismatch, and `dma_diag` logs in `log.txt`).
+   - `export GCRT_NO_STAMPS=1` — disable resident-copy RAM stamps (A/B diagnostic test for Mii/portrait `not-intact` fallbacks).
+   - `export STARLET_GX_SYNC_STATS=1` — log Starlet sync/materialize timings and refusal reasons.
    - `export GCRT_IOS_TRACE=1` — log every Wii IOS call (essential for debugging boot hangs!).
    - `export GCBE_IO_LOG=1` — log hardware register accesses.
 3. Deleting `ports/mkw/cache/` forces a clean retranslation and shader rebuild.

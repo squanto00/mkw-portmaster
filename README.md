@@ -1,6 +1,6 @@
 # Mario Kart Wii — PortMaster (`gekko-recomp` + `Starlet`)
 
-> **Status: Beta (`v0.1.0-beta.18`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded and **Exit to Launcher** verified on hardware), and **Check Updates** verified end-to-end (`v0.1.0-beta.16` → `v0.1.0-beta.17` pit-stop updater). `v0.1.0-beta.18` fixes the minimap opaque white-square bug (preventing `Z16` depth-copy format changes from clearing EFB alpha to `255`), adds custom **Mii import** (`.mii`/`.mae`/`.miigx`/`.rcd`/`.rsd`/`RFL_DB.dat` via `saves/miis/`), switches `Copy Diag Dump` output from `.ppm` to lossless `.png`, and adds Mii portrait-pass draw logging under `GCRT_GX_LOGCOPIES`. *(Host/CI-built and unit-tested; hardware verification of `v0.1.0-beta.18` pending.)*
+> **Status: Beta (`v0.1.0-beta.19`).** Verified on **MiniLoong Pocket 1** (RK3566, Mali-G52, 1 GB RAM, **dArkOS**): boots, translates `main.dol` + `StaticR.rel` directly on the handheld, creates saves and licenses, runs a **verifiable Grand Prix race** (`36.0 fps` mid-race screenshot in `v0.1.0-beta.9`; `59.9 fps` menus and **`37.0–39.0 fps` steady in-race** with warm shader cache; kart thumbnails loaded, **Exit to Launcher** and **minimap transparency fix** from `v0.1.0-beta.18` verified on hardware), and **Check Updates** verified end-to-end (`v0.1.0-beta.16` → `v0.1.0-beta.17` → `v0.1.0-beta.18`). `v0.1.0-beta.19` adds targeted Mii/portrait draw+copy timeline logging (frame, scissor, vertex count, map/part classification), exact RAM stamp-mismatch diagnostics (`broken/total`, expected vs big-endian actual bytes, copy age, `dma_diag`), and an opt-in `GCRT_NO_STAMPS=1` override in `mkw.env` to isolate the remaining missing Mii eyes/mouth bug. *(Host/CI-built; hardware verification of `v0.1.0-beta.19` and `Import Mii` pending.)*
 
 A native Linux AArch64 PortMaster package for **Mario Kart Wii (`RMCE01` USA, `RMCP01` PAL, `RMCJ01` NTSC-J)** built on **`gekko-recomp`** + **`Starlet`**, with offline IOS services and layout metadata cross-referenced with **`WiiCompiled`**.
 
@@ -86,7 +86,8 @@ Other RK3566 / Cortex-A55 / GLES 3.1 PortMaster handhelds (e.g., ArkOS, ROCKNIX,
 
 ## Roadmap
 
-- [ ] Verify the `v0.1.0-beta.18` minimap alpha fix on hardware and inspect Mii portrait-pass draw logs to fix missing 2D eyes/mouth (kart thumbnails loaded once shaders were cached)
+- [x] Fix minimap opaque white-square alpha bug (`v0.1.0-beta.18`, verified on hardware and in `copy_diag #9`)
+- [ ] Fix missing 2D Mii eyes/eyebrows/mouth (`v0.1.0-beta.19` adds uncapped `mii_draw`/`mii_copy` + `stamp_mismatch`/`dma_diag` logging and `GCRT_NO_STAMPS=1` A/B override)
 - [ ] Bundle starter `programs.list` once uploaded from hardware testing
 - [ ] Collect & optimize in-race RK3566/Mali-G52 performance metrics (and revisit `1.5x` / `2x` scaling afterward)
 - [ ] **Retro Rewind** support (`Code.pul` static translation at `0x80394F60` / `0x81800000` + `RetroRewind6.xml` Riivolution overlays)

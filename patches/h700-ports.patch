@@ -33,7 +33,7 @@ index ee3af19..3ba81b6 100644
  
  // Command line:
 diff --git a/engine/gekko-recomp/frontend/src/frontend.cpp b/engine/gekko-recomp/frontend/src/frontend.cpp
-index 29d7e49..8039e40 100644
+index 29d7e49..0764818 100644
 --- a/engine/gekko-recomp/frontend/src/frontend.cpp
 +++ b/engine/gekko-recomp/frontend/src/frontend.cpp
 @@ -6,6 +6,12 @@
@@ -476,7 +476,7 @@ index 29d7e49..8039e40 100644
      if (pads.navigating)
          pads.nav.on_exit([profile, capture](int status) {
              log("nav: plan ended with status %d\n", status);
-@@ -762,6 +1006,124 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -762,6 +1006,128 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      int width = 0, height = 0;
      SDL_GL_GetDrawableSize(display.window, &width, &height);
      log("Display: %dx%d\n", width, height);
@@ -543,7 +543,11 @@ index 29d7e49..8039e40 100644
 +                default:  pre_limits.render_scale_num = 1; pre_limits.render_scale_den = 1; pre_limits.render_divisor = 1; break;
 +                }
 +            }
-+            pre_limits.direct.stamp_resident_copies = true;
++            const bool pre_no_stamps = [] {
++                const char* v = std::getenv("GCRT_NO_STAMPS");
++                return v && *v && std::strcmp(v, "0") != 0;
++            }();
++            pre_limits.direct.stamp_resident_copies = !pre_no_stamps;
 +            pre_limits.direct.snapshot_scale = 1;
 +            pre_limits.direct.program_cache = cache;
 +            pre_limits.direct.programs = 2048;
@@ -601,7 +605,7 @@ index 29d7e49..8039e40 100644
      // The game's code: compiled in, or translated from the disc before the renderer takes
      // the GL context to its submission thread.
      Program program = game.program;
-@@ -780,16 +1142,32 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -780,16 +1146,37 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      }
  
      sg::GlesLimits limits;
@@ -618,15 +622,21 @@ index 29d7e49..8039e40 100644
 +        default:  limits.render_scale_num = 1; limits.render_scale_den = 1; limits.render_divisor = 1; break;
 +        }
 +    }
-+    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu, shaders %s%s)\n",
++    const bool no_stamps = [] {
++        const char* v = std::getenv("GCRT_NO_STAMPS");
++        return v && *v && std::strcmp(v, "0") != 0;
++    }();
++    log("Render: %dx%d (%d/%dx, draw cap %u, GL queue %zu, shaders %s%s%s)\n",
 +        640 * limits.render_scale_num / limits.render_scale_den,
 +        efb_height * limits.render_scale_num / limits.render_scale_den,
 +        limits.render_scale_num, limits.render_scale_den,
 +        draw_rate, limits.queued_tasks,
 +        shader_sync_active ? "sync" : "bg",
-+        copy_sync_active ? ", copy_sync" : "");
++        copy_sync_active ? ", copy_sync" : "",
++        no_stamps ? ", stamps=off" : "");
      // Recompiled code writes guest RAM without telling the renderer.
-     limits.direct.stamp_resident_copies = true;
+-    limits.direct.stamp_resident_copies = true;
++    limits.direct.stamp_resident_copies = !no_stamps;
      // Token handlers test single pixels (Sunshine: Mario's visibility marker, the sun's depth).
      limits.direct.snapshot_scale = 1;
      limits.direct.program_cache = cache;
@@ -637,7 +647,7 @@ index 29d7e49..8039e40 100644
      limits.direct.program_lists = {cache + "/programs.list"};
      // The port's list of the game's programs, prebuilt at first launch.
      if (const std::string shipped = shipped_program_list(); !shipped.empty()) limits.direct.program_lists.push_back(shipped);
-@@ -797,11 +1175,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -797,11 +1184,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
      // Captures read the presented image back before it is swapped out, on the GL thread.
      static std::mutex capture_mutex;
      static std::string capture_path;
@@ -657,7 +667,7 @@ index 29d7e49..8039e40 100644
          std::string path;
          {
              std::lock_guard<std::mutex> lock(capture_mutex);
-@@ -823,10 +1208,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -823,10 +1217,16 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
          SDL_GL_SwapWindow(display.window);
      });
      prepare_programs(renderer, display.window);
@@ -676,7 +686,7 @@ index 29d7e49..8039e40 100644
      gx.merge_primitives = true;
      gx.skip_draws = no_draw;
      gx.draw_rate = draw_rate;
-@@ -939,6 +1330,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
+@@ -939,6 +1339,18 @@ int run_frontend(const GameInfo& game, int argc, char** argv) {
              paced_field = field;
          }
          std::uint64_t now = now_ns();
@@ -730,7 +740,7 @@ index 8b1d225..f1c60b8 100644
          }
          set_cpu_fifo_write(wptr | wrap);
 diff --git a/engine/gekko-recomp/runtime/src/gx_starlet.cpp b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
-index 94daa7b..ac953b6 100644
+index 94daa7b..b26b4cb 100644
 --- a/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 +++ b/engine/gekko-recomp/runtime/src/gx_starlet.cpp
 @@ -2,6 +2,7 @@
@@ -741,7 +751,15 @@ index 94daa7b..ac953b6 100644
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
-@@ -130,6 +131,49 @@ struct Sink final : sg::CommandSink {
+@@ -97,6 +98,7 @@ struct Sink final : sg::CommandSink {
+     DrawRate rate;
+ 
+     std::map<std::uint32_t, unsigned> copy_targets;
++    std::map<std::uint32_t, bool> mask_copies;
+     bool draw(const sg::State& state, const sg::Draw& d, sg::MemoryReader& memory) override {
+         ++stats.draws;
+         static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
+@@ -130,6 +132,68 @@ struct Sink final : sg::CommandSink {
                  }
              }
          }
@@ -755,43 +773,62 @@ index 94daa7b..ac953b6 100644
 +            const float vw = std::fabs(xf_float(0x101a)) * 2.0f;
 +            const float vh = std::fabs(xf_float(0x101b)) * 2.0f;
 +            auto near_dim = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
-+            if ((near_dim(vw, 64.0f) && near_dim(vh, 64.0f)) ||
-+                (near_dim(vw, 96.0f) && near_dim(vh, 96.0f)) ||
-+                (near_dim(vw, 192.0f) && near_dim(vh, 192.0f))) {
-+                static std::map<std::string, unsigned> portrait_seen;
-+                if (portrait_seen.size() < 40) {
-+                    const int vwi = int(vw + 0.5f), vhi = int(vh + 0.5f);
-+                    const std::uint32_t bp00 = state.bp(0x00), bp40 = state.bp(0x40), bp41 = state.bp(0x41);
-+                    const std::uint32_t bp43 = state.bp(0x43), bpf3 = state.bp(0xf3);
-+                    char pkey[256];
-+                    std::snprintf(pkey, sizeof pkey, "%dx%d %06x %06x %06x %06x %06x %06x:%06x %06x:%06x %06x:%06x %06x:%06x",
-+                                  vwi, vhi, bp00, bp40, bp41, bp43, bpf3,
-+                                  state.bp(0x88), state.bp(0x94), state.bp(0x89), state.bp(0x95),
-+                                  state.bp(0x8a), state.bp(0x96), state.bp(0x8b), state.bp(0x97));
-+                    if (!portrait_seen[pkey]++) {
-+                        const float ox = xf_float(0x101d) - 342.0f;
-+                        const float oy = xf_float(0x101e) - 342.0f;
-+                        log("gx: portrait %dx%d vp(%.1f,%.1f %.1f,%.1f) prim=%u stages=%u texgens=%u cull=%u bp00=%06x bp40=%06x bp41=%06x bp43=%06x bpF3=%06x\n",
-+                            vwi, vhi, ox, oy, vw, vh, static_cast<unsigned>(d.primitive),
-+                            ((bp00 >> 10) & 15u) + 1u, bp00 & 15u, (bp00 >> 14) & 3u,
-+                            bp00, bp40, bp41, bp43, bpf3);
-+                        for (unsigned m = 0; m < 4; ++m) {
-+                            const std::uint32_t img3 = state.bp(static_cast<std::uint8_t>(0x94 + m));
-+                            const std::uint32_t addr = (img3 & 0x00FFFFFFu) << 5;
-+                            log("  pmap %u: addr=%08x image0=%06x mode0=%06x tlut=%06x texgen=%08x\n",
-+                                m, addr, state.bp(static_cast<std::uint8_t>(0x88 + m)),
-+                                state.bp(static_cast<std::uint8_t>(0x80 + m)),
-+                                state.bp(static_cast<std::uint8_t>(0x98 + m)),
-+                                state.xf(static_cast<std::uint16_t>(0x1040 + m)));
-+                        }
-+                    }
++            const bool is_mii_vp = (near_dim(vw, 64.0f) && near_dim(vh, 64.0f)) ||
++                                   (near_dim(vw, 96.0f) && near_dim(vh, 96.0f)) ||
++                                   (near_dim(vw, 192.0f) && near_dim(vh, 192.0f));
++            int mask_map = -1;
++            std::uint32_t mask_addr = 0, mask_img0 = 0;
++            for (unsigned m = 0; m < 8; ++m) {
++                const unsigned base = (m < 4 ? 0x80 : 0xa0) + m % 4;
++                const std::uint32_t img0 = state.bp(static_cast<std::uint8_t>(base + 8));
++                const std::uint32_t addr = (state.bp(static_cast<std::uint8_t>(base + 20)) & 0x00FFFFFFu) << 5;
++                if (img0 == 0x51fc7fu || mask_copies.count(addr)) {
++                    mask_map = int(m);
++                    mask_addr = addr;
++                    mask_img0 = img0;
++                    break;
++                }
++            }
++            if (is_mii_vp || mask_map >= 0) {
++                static unsigned mii_lines = 0;
++                static unsigned other_lines = 0;
++                const std::uint32_t m0_img0 = state.bp(0x88);
++                const std::uint32_t m0_addr = (state.bp(0x94) & 0x00FFFFFFu) << 5;
++                const char* part = "OTHER";
++                if (mask_map >= 0) part = "MASK";
++                else if (m0_img0 == 0x00fc1fu) part = "NOSELINE";
++                else if (m0_img0 == 0x20fc3fu) part = "GLASSES";
++                else if (m0_img0 == 0x607c1fu) part = "FACE";
++                else if (m0_img0 == 0x51fc3fu) part = "HAIR";
++                else if (m0_img0 == 0xe1fcffu) part = "CAP/BEARD";
++                else if (m0_img0 == 0xe00c03u) part = "NOSE";
++                else if (m0_img0 == 0x517c5fu) part = "PORTRAIT";
++                const bool is_other = (std::strcmp(part, "OTHER") == 0);
++                if (mii_lines < 320 && (!is_other || other_lines < 40)) {
++                    ++mii_lines;
++                    if (is_other) ++other_lines;
++                    const float ox = xf_float(0x101d) - 342.0f;
++                    const float oy = xf_float(0x101e) - 342.0f;
++                    const std::uint32_t sc0 = state.bp(0x20), sc1 = state.bp(0x21);
++                    const int st = int(sc0 & 0x7ffu) - 342, sl = int((sc0 >> 12) & 0x7ffu) - 342;
++                    const int sb = int(sc1 & 0x7ffu) - 342, sr = int((sc1 >> 12) & 0x7ffu) - 342;
++                    const int use_m = mask_map >= 0 ? mask_map : 0;
++                    const std::uint32_t use_addr = mask_map >= 0 ? mask_addr : m0_addr;
++                    const std::uint32_t use_img = mask_map >= 0 ? mask_img0 : m0_img0;
++                    log("gx: mii_draw #%u f=%llu d=%llu rate=%d vp=%.0fx%.0f(%.0f,%.0f) sc=%d,%d-%d,%d prim=%u v=%u cull=%u part=%s m%d=%08x img=%06x bp40=%06x bp41=%06x bpF3=%06x c0=%06x\n",
++                        mii_lines, static_cast<unsigned long long>(stats.display_copies),
++                        static_cast<unsigned long long>(stats.draws), rate.drawing ? 1 : 0,
++                        vw, vh, ox, oy, sl, st, sr, sb,
++                        static_cast<unsigned>(d.primitive), static_cast<unsigned>(d.vertex_count),
++                        (state.bp(0x00) >> 14) & 3u, part, use_m, use_addr, use_img,
++                        state.bp(0x40), state.bp(0x41), state.bp(0xf3), state.bp(0xc0));
 +                }
 +            }
 +        }
          if (renderer && !skip_draws && rate.drawing) renderer->draw(state, d, memory);
          return true;
      }
-@@ -186,7 +230,21 @@ struct Sink final : sg::CommandSink {
+@@ -186,15 +250,68 @@ struct Sink final : sg::CommandSink {
              ++stats.texture_copies;
              // The SDK selects the Z24 pixel format just for depth copies.
              bool depth = (state.bp(0x43) & 7) == 3;
@@ -813,8 +850,29 @@ index 94daa7b..ac953b6 100644
 +            }
              static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
              static std::map<std::uint64_t, unsigned> seen;
-             if (log_copies) copy_targets[destination] = plan.format;
-@@ -194,6 +252,17 @@ struct Sink final : sg::CommandSink {
+-            if (log_copies) copy_targets[destination] = plan.format;
++            if (log_copies) {
++                copy_targets[destination] = plan.format;
++                const bool is_mii_copy = plan.format == 5 &&
++                    ((plan.width == 128 && plan.height == 128) ||
++                     (plan.width == 64 && plan.height == 64) ||
++                     (plan.width == 96 && plan.height == 96) ||
++                     (plan.width == 192 && plan.height == 192));
++                if (is_mii_copy) {
++                    if (plan.width == 128 && plan.height == 128 && !plan.half_scale)
++                        mask_copies[destination] = true;
++                    static unsigned mii_copy_lines = 0;
++                    if (mii_copy_lines < 120) {
++                        ++mii_copy_lines;
++                        log("gx: mii_copy #%u f=%llu d=%llu dst=%08x fmt=%u %dx%d half=%d out=%dx%d stride=%zu clr=%d\n",
++                            mii_copy_lines, static_cast<unsigned long long>(stats.display_copies),
++                            static_cast<unsigned long long>(stats.draws), destination,
++                            plan.format, plan.width, plan.height, plan.half_scale ? 1 : 0,
++                            plan.destination_width(), plan.destination_height(), plan.stride, clear ? 1 : 0);
++                    }
++                }
++            }
+             if (log_copies && !seen[(std::uint64_t(destination) << 32) | command]++)
                  log("gx: texture copy to %08x format %u depth %d half %d rect %d,%d %dx%d stride %zu clear %d filter %d,%d,%d\n",
                      destination, plan.format, plan.depth, plan.half_scale, plan.x, plan.y, plan.width, plan.height, plan.stride,
                      clear, plan.filter[0], plan.filter[1], plan.filter[2]);
@@ -830,9 +888,18 @@ index 94daa7b..ac953b6 100644
 +                        sig_seen.size(), sig, destination, state.bp(0x4f), state.bp(0x50), state.bp(0x41));
 +            }
              if (renderer) renderer->texture_copy(plan, destination);
++        } else {
++            static const bool log_copies = std::getenv("GCRT_GX_LOGCOPIES") != nullptr;
++            static unsigned skip_lines = 0;
++            if (log_copies && skip_lines < 20) {
++                ++skip_lines;
++                log("gx: mii_copy_skipped f=%llu dst=%08x (rate.drawing=0)\n",
++                    static_cast<unsigned long long>(stats.display_copies), destination);
++            }
          }
      }
-@@ -261,6 +330,9 @@ struct Backend final : GxBackend {
+ };
+@@ -261,6 +378,9 @@ struct Backend final : GxBackend {
                  }
              }
              gx_trace_dump();
@@ -878,10 +945,18 @@ index 23191ba..3350fc5 100644
      // A transfer of count XF words from big-endian words, within State::xf_words.
      void apply_xf(std::size_t address, const std::uint8_t* words, std::size_t count);
 diff --git a/engine/starlet/include/starlet/gx/gles/direct.hpp b/engine/starlet/include/starlet/gx/gles/direct.hpp
-index de64f5d..dd556b0 100644
+index de64f5d..b079b84 100644
 --- a/engine/starlet/include/starlet/gx/gles/direct.hpp
 +++ b/engine/starlet/include/starlet/gx/gles/direct.hpp
-@@ -251,6 +251,9 @@ public:
+@@ -104,6 +104,7 @@ struct GlesResidentCopy {
+     TextureCopyRows rows;
+     // Creation order among resident copies.
+     std::uint64_t serial = 0;
++    std::uint64_t created_frame = 0;
+     // A host transfer wrote some of the covered bytes: memory, not a newer copy, holds them.
+     bool written = false;
+     void write_stamps() const;
+@@ -251,6 +252,9 @@ public:
          // GL thread: which of the two framebuffers has an open render pass, or 0. Segments without
          // depth stay in it, and everything here that renders elsewhere resets it.
          unsigned* open_pass = nullptr;
@@ -1316,10 +1391,59 @@ index 5426de9..b64b694 100644
                                       : "gx_color" + std::to_string(code(stage.raster)) + "." + swizzle(stage.raster_swap)) << ";\n"
            << "        vec3 kc=" << konst(stage.color_konst, false) << ";\n"
 diff --git a/engine/starlet/src/gx/gles/direct.cpp b/engine/starlet/src/gx/gles/direct.cpp
-index 5013df0..8339ee0 100644
+index 5013df0..0b4c335 100644
 --- a/engine/starlet/src/gx/gles/direct.cpp
 +++ b/engine/starlet/src/gx/gles/direct.cpp
-@@ -2534,7 +2534,7 @@ struct GlesDirect::Impl {
+@@ -57,6 +57,43 @@ template<class F> bool stamp_blocks(const GlesResidentCopy& c, F f) {
+     const auto per_row = c.rows.bytes / 32, stride = c.rows.stride / 32;
+     return sampled_blocks(c.rows.count * per_row, [&](std::size_t i) { return f(i / per_row * stride + i % per_row); });
+ }
++bool copy_diag_enabled() {
++    static const bool on = [] {
++        const char* cd = std::getenv("GCRT_COPY_DIAG");
++        return sync_stats::enabled() || (cd && *cd && std::strcmp(cd, "0") != 0);
++    }();
++    return on;
++}
++std::string stamp_mismatch_summary(const GlesResidentCopy& c) {
++    if (!c.stamp) return "unstamped";
++    std::size_t total = 0, broken = 0, skipped = 0;
++    std::string samples;
++    stamp_blocks(c, [&](std::size_t block) {
++        ++total;
++        if (c.covers(block * 32, block * 32 + 32)) { ++skipped; return true; }
++        const auto exp = stamp_word(c.stamp, block);
++        std::uint64_t act = 0;
++        std::memcpy(&act, c.destination + block * 32, sizeof act);
++        if (act != exp) {
++            if (broken < 2) {
++                const auto* p = c.destination + block * 32;
++                const unsigned be0 = (unsigned(p[0]) << 24) | (unsigned(p[1]) << 16) | (unsigned(p[2]) << 8) | p[3];
++                const unsigned be1 = (unsigned(p[4]) << 24) | (unsigned(p[5]) << 16) | (unsigned(p[6]) << 8) | p[7];
++                const char* tag = (act == 0) ? "ZERO"
++                    : (((p[0] == 0x80 || p[0] == 0x81 || (p[0] >= 0x90 && p[0] <= 0x93))) ? "PTR?" : "DATA");
++                char buf[144];
++                std::snprintf(buf, sizeof buf, " [b=%zu off=0x%zx exp=%016llx act_be=%08x:%08x %s]",
++                              block, block * 32, static_cast<unsigned long long>(exp), be0, be1, tag);
++                samples += buf;
++            }
++            ++broken;
++        }
++        return true;
++    });
++    char head[128];
++    std::snprintf(head, sizeof head, "broken=%zu/%zu(cov=%zu)", broken, total, skipped);
++    return std::string(head) + samples;
++}
+ } // namespace
+ void GlesResidentCopy::write_stamps() const {
+     stamp_blocks(*this, [this](std::size_t block) {
+@@ -2530,11 +2567,12 @@ struct GlesDirect::Impl {
+     // Diagnostic: once per distinct case, why a sampled texture could not use a resident copy.
+     void log_materialize_case(const TextureDescriptor& d, unsigned levels, const std::vector<std::map<std::uint32_t, GlesResidentCopy>::iterator>& found) {
+         static std::set<std::string> seen;
++        if (seen.size() >= 64) return;
+         for (auto it : found) {
              const auto& c = it->second;
              const auto& p = c.plan;
              const bool eight_wide = d.format == TextureFormat::i8 || d.format == TextureFormat::i4 ||
@@ -1328,7 +1452,39 @@ index 5013df0..8339ee0 100644
              const unsigned tile_width = eight_wide ? 8 : 4, tile_bytes = d.format == TextureFormat::rgba8 ? 64 : 32;
              std::string why;
              if (found.size() != 1) why += "several-copies ";
-@@ -2574,7 +2574,7 @@ struct GlesDirect::Impl {
+@@ -2543,16 +2581,26 @@ struct GlesDirect::Impl {
+             if (static_cast<unsigned>(d.format) != texture_copy_sample_format(p)) why += "format ";
+             if (d.width > p.destination_width() || d.height > p.destination_height()) why += "larger-than-copy ";
+             if (p.stride != std::size_t{(d.width + tile_width - 1u) / tile_width} * tile_bytes) why += "stride ";
+-            if (!c.intact()) why += "not-intact ";
++            const bool ok = c.intact();
++            if (!ok) why += "not-intact ";
+             char text[512];
+             std::snprintf(text, sizeof text,
+-                "materialize case: sample addr=0x%08x fmt=%u %ux%u levels=%u palfmt=%u tlut=0x%08x lod=[%u,%u] | copy token=0x%08x bytes=%zu "
+-                "fmt=%u rect=(%d,%d %dx%d) half=%d out=%dx%d stride=%zu rgba6=%d depth=%d lum=%d filter=%d,%d,%d | why: %s",
++                "materialize case: f=%llu age=%llu sample addr=0x%08x fmt=%u %ux%u levels=%u palfmt=%u tlut=0x%08x lod=[%u,%u] | copy token=0x%08x bytes=%zu "
++                "fmt=%u rect=(%d,%d %dx%d) half=%d out=%dx%d stride=%zu rgba6=%d depth=%d lum=%d filter=%d,%d,%d stamp=%llu | why: %s",
++                static_cast<unsigned long long>(frame), static_cast<unsigned long long>(frame - c.created_frame),
+                 unsigned(d.address), unsigned(d.format), unsigned(d.width), unsigned(d.height), levels, unsigned(d.palette_format),
+                 unsigned(d.bp_words[6]), unsigned(d.sampler.min_lod_sixteenths), unsigned(d.sampler.max_lod_sixteenths), unsigned(it->first), c.bytes, p.format, p.x, p.y,
+                 p.width, p.height, int(p.half_scale), p.destination_width(), p.destination_height(), p.stride, int(p.rgba6), int(p.depth),
+-                int(p.luminance), p.filter[0], p.filter[1], p.filter[2], why.c_str());
+-            if (seen.insert(text).second) std::fprintf(stderr, "%s\n", text);
++                int(p.luminance), p.filter[0], p.filter[1], p.filter[2], static_cast<unsigned long long>(c.stamp), why.c_str());
++            if (seen.insert(text).second) {
++                std::fprintf(stderr, "%s\n", text);
++                if (!ok && c.stamp) {
++                    const std::string detail = stamp_mismatch_summary(c);
++                    std::fprintf(stderr, "stamp_mismatch: f=%llu token=0x%08x bytes=%zu rows=(%zu,%zu,%zu) %s\n",
++                                 static_cast<unsigned long long>(frame), unsigned(it->first), c.bytes,
++                                 c.rows.count, c.rows.bytes, c.rows.stride, detail.c_str());
++                }
++            }
+         }
+     }
+     // A written-back copy compares all its memory, so lookups do that once a frame: Super Mario
+@@ -2574,7 +2622,7 @@ struct GlesDirect::Impl {
          if (found.size() == 1 && !older) {
              const auto& c = found[0]->second;
              const auto& p = c.plan;
@@ -1337,7 +1493,25 @@ index 5013df0..8339ee0 100644
              const unsigned width = p.destination_width(), height = p.destination_height();
              // With the copy's stride, texel (x, y) of a lookup no larger than the copy is the copy's texel (x, y).
              if (found[0]->first == d.address && levels == 1 && static_cast<unsigned>(d.format) == texture_copy_sample_format(p) &&
-@@ -2629,7 +2629,7 @@ struct GlesDirect::Impl {
+@@ -2603,7 +2651,7 @@ struct GlesDirect::Impl {
+         const char* refused = composable(d, levels, bytes);
+         if (!refused) return 0;
+         ++stats.resident_fallbacks;
+-        if (sync_stats::enabled()) log_compose_refusal(d, levels, refused);
++        if (copy_diag_enabled()) log_compose_refusal(d, levels, refused);
+         if (older) {
+             sync_stats::Context ctx("materialize: texture overlaps shadowed copy");
+             for (auto it = shadowed.begin(); it != shadowed.end();) {
+@@ -2613,7 +2661,7 @@ struct GlesDirect::Impl {
+             if (found.empty()) { textures_changed(); publish(); return 0; }
+         }
+         sync_stats::Context ctx("materialize: texture not a plain copy match");
+-        if (sync_stats::enabled()) log_materialize_case(d, levels, found);
++        if (copy_diag_enabled()) log_materialize_case(d, levels, found);
+         for (auto it : found) materialize(it);
+         textures_changed();
+         publish();
+@@ -2629,7 +2677,7 @@ struct GlesDirect::Impl {
          unsigned tile_width = 4, tile_rows = 4, tile_bytes = 32;
          switch (d.format) {
          case TextureFormat::i4: tile_width = 8; tile_rows = 8; break;
@@ -1346,7 +1520,96 @@ index 5013df0..8339ee0 100644
          case TextureFormat::ia8: case TextureFormat::rgb565: case TextureFormat::rgb5a3: break;
          case TextureFormat::rgba8: tile_bytes = 64; break;
          default: return "format";
-@@ -4208,7 +4208,7 @@ struct GlesDirect::Impl {
+@@ -2667,9 +2715,20 @@ struct GlesDirect::Impl {
+     // Diagnostic: once per distinct case, why a lookup over resident copies was not composed.
+     void log_compose_refusal(const TextureDescriptor& d, unsigned levels, const char* why) {
+         static std::set<std::string> seen;
+-        char text[256];
+-        std::snprintf(text, sizeof text, "compose refused: sample addr=0x%08x fmt=%u %ux%u levels=%u | why: %s",
+-                      unsigned(d.address), unsigned(d.format), unsigned(d.width), unsigned(d.height), levels, why);
++        if (seen.size() >= 64) return;
++        char text[384];
++        int pos = std::snprintf(text, sizeof text, "compose refused: f=%llu sample addr=0x%08x fmt=%u %ux%u levels=%u | why: %s",
++                                static_cast<unsigned long long>(frame), unsigned(d.address), unsigned(d.format),
++                                unsigned(d.width), unsigned(d.height), levels, why);
++        const auto bytes = texture_source_bytes(d, levels);
++        for (const auto& c : shadowed) {
++            if (std::uint64_t{c.token} < std::uint64_t{d.address} + bytes && d.address < std::uint64_t{c.token} + c.bytes) {
++                std::snprintf(text + pos, sizeof text - pos, " | shadowed=0x%08x(%zuB out=%ux%u str=%zu age=%llu ok=%d)",
++                              unsigned(c.token), c.bytes, c.plan.destination_width(), c.plan.destination_height(),
++                              c.plan.stride, static_cast<unsigned long long>(frame - c.created_frame), c.intact() ? 1 : 0);
++                break;
++            }
++        }
+         if (seen.insert(text).second) std::fprintf(stderr, "%s\n", text);
+     }
+     void publish() {
+@@ -2728,15 +2787,26 @@ struct GlesDirect::Impl {
+     }
+     void before_read(std::uintptr_t begin, std::size_t size) {
+         ++stats.dma_settled;
++        static unsigned dma_read_logs = 0;
+         bool changed = false;
+         std::size_t from = 0, to = 0;
+         for (auto it = shadowed.begin(); it != shadowed.end();) {
+             if (!reached(*it, begin, size, from, to)) { ++it; continue; }
++            if (copy_diag_enabled() && dma_read_logs < 24) {
++                ++dma_read_logs;
++                std::fprintf(stderr, "dma_diag: read shadowed f=%llu token=0x%08x bytes=%zu hit=[0x%zx..0x%zx) ok=%d\n",
++                             static_cast<unsigned long long>(frame), unsigned(it->token), it->bytes, from, to, it->intact() ? 1 : 0);
++            }
+             sync_stats::Context ctx("materialize: dma read");
+             materialize(*it); it = shadowed.erase(it); changed = true;
+         }
+         for (auto it = copies.begin(); it != copies.end();) {
+             if (!reached(it->second, begin, size, from, to)) { ++it; continue; }
++            if (copy_diag_enabled() && dma_read_logs < 24) {
++                ++dma_read_logs;
++                std::fprintf(stderr, "dma_diag: read copy f=%llu token=0x%08x bytes=%zu hit=[0x%zx..0x%zx) ok=%d\n",
++                             static_cast<unsigned long long>(frame), unsigned(it->first), it->second.bytes, from, to, it->second.intact() ? 1 : 0);
++            }
+             sync_stats::Context ctx("materialize: dma read");
+             materialize(it++); changed = true;
+         }
+@@ -2746,18 +2816,29 @@ struct GlesDirect::Impl {
+     // move to shadowed and keep their other bytes on the GPU.
+     void before_write(std::uintptr_t begin, std::size_t size) {
+         ++stats.dma_settled;
++        static unsigned dma_write_logs = 0;
+         // DMA can also overwrite the source of a decoded, non-resident texture.
+         invalidate_pointer(reinterpret_cast<const std::uint8_t*>(begin), size);
+         bool changed = false;
+         std::size_t from = 0, to = 0;
+         for (auto it = shadowed.begin(); it != shadowed.end();) {
+             if (!reached(*it, begin, size, from, to)) { ++it; continue; }
++            if (copy_diag_enabled() && dma_write_logs < 24) {
++                ++dma_write_logs;
++                std::fprintf(stderr, "dma_diag: write shadowed f=%llu token=0x%08x bytes=%zu hit=[0x%zx..0x%zx)\n",
++                             static_cast<unsigned long long>(frame), unsigned(it->token), it->bytes, from, to);
++            }
+             changed = true; ++stats.dma_overwritten;
+             it->written = true;
+             if (it->cover(from, to)) { retire_shadowed(*it); it = shadowed.erase(it); } else ++it;
+         }
+         for (auto it = copies.begin(); it != copies.end();) {
+             if (!reached(it->second, begin, size, from, to)) { ++it; continue; }
++            if (copy_diag_enabled() && dma_write_logs < 24) {
++                ++dma_write_logs;
++                std::fprintf(stderr, "dma_diag: write copy f=%llu token=0x%08x bytes=%zu hit=[0x%zx..0x%zx)\n",
++                             static_cast<unsigned long long>(frame), unsigned(it->first), it->second.bytes, from, to);
++            }
+             changed = true; ++stats.dma_overwritten;
+             if (it->second.cover(from, to)) { retire_target(it->second); it = copies.erase(it); continue; }
+             drop_crops(it->first);
+@@ -3149,6 +3230,7 @@ struct GlesDirect::Impl {
+         entry = {token, bytes, t.texture, t.framebuffer, p, destination, capacity};
+         entry.rows = rows;
+         entry.serial = ++serials;
++        entry.created_frame = frame;
+         if (write_back || landed) {
+             entry.write_back = write_back;
+             entry.expected = std::make_shared<const std::vector<std::uint8_t>>(destination, destination + bytes);
+@@ -4208,7 +4290,7 @@ struct GlesDirect::Impl {
                                 std::size_t stride, const DrawStateView& s) {
          const auto& r = s.raster;
          if (count != 4 || index_count != 6 || !r.strip || r.split || r.cull || !r.color_write || !s.alpha_write || r.alpha_factors ||
@@ -1355,7 +1618,7 @@ index 5013df0..8339ee0 100644
              r.scissor.width <= 0 || r.scissor.height <= 0 || !state.xf(0x1026) || state.xf(0x1005))
              return false;
          float p[6];
-@@ -4230,7 +4230,9 @@ struct GlesDirect::Impl {
+@@ -4230,7 +4312,9 @@ struct GlesDirect::Impl {
      }
      // The strip tile the recorded draws make, if they do.
      std::optional<StripTile> strip_tile() const {
@@ -1366,7 +1629,7 @@ index 5013df0..8339ee0 100644
          const auto& first = raster_states[states[records[0].state].raster].raster;
          if (first.scissor.width > EfbLayout::width / 2) return {};
          const StripTile tile{first.scissor, first.depth_test && first.depth_write};
-@@ -4304,7 +4306,12 @@ struct GlesDirect::Impl {
+@@ -4304,7 +4388,12 @@ struct GlesDirect::Impl {
          if (!p) return false;
          auto setup = expanded ? line_point_setup(state, *p->plan, draw.primitive) : LinePointSetup{};
          // A line thinner than a rendered pixel would break up.
@@ -1380,7 +1643,7 @@ index 5013df0..8339ee0 100644
          std::uint32_t planned_index;
          if (last_state_matches(state, *p, cmpr, expanded)) {
              planned_index = last_state.index;
-@@ -4851,12 +4858,14 @@ struct GlesDirect::Impl {
+@@ -4851,12 +4940,14 @@ struct GlesDirect::Impl {
          }
          const auto& viewport = lower ? r.strip_viewport : r.viewport;
          const auto& scissor = lower ? r.strip_scissor : r.scissor;
@@ -1397,7 +1660,7 @@ index 5013df0..8339ee0 100644
              glScissor(v.x + tile_offset, v.y, v.width, v.height); gl.scissor = scissor;
          }
          if (fresh || gl.depth_range != r.depth_range) { glDepthRangef(r.depth_range[0], r.depth_range[1]); gl.depth_range = r.depth_range; }
-@@ -4883,7 +4892,7 @@ struct GlesDirect::Impl {
+@@ -4883,7 +4974,7 @@ struct GlesDirect::Impl {
          if (fresh || gl.color_mask != mask) { glColorMask(mask[0], mask[0], mask[0], mask[1]); gl.color_mask = mask; }
          if (fresh || gl.blend != r.blend) { if (r.blend) glEnable(GL_BLEND); else glDisable(GL_BLEND); gl.blend = r.blend; }
          if (r.blend) {
@@ -1406,7 +1669,7 @@ index 5013df0..8339ee0 100644
              const GLenum eq_alpha = r.alpha_factors ? GL_FUNC_ADD : eq_rgb;
              if (!gl.blend_eq_valid || gl.blend_eq_rgb != eq_rgb || gl.blend_eq_alpha != eq_alpha) {
                  glBlendEquationSeparate(eq_rgb, eq_alpha);
-@@ -4939,14 +4948,17 @@ struct GlesDirect::Impl {
+@@ -4939,14 +5030,17 @@ struct GlesDirect::Impl {
              if ((p.active_misc & active_fog) && p.fog.update_active(fog.parameters)) glUniform4fv(p.fog.location, 1, fog.parameters.data());
              if ((p.active_misc & active_fog_color) && p.fog_color.update_active(fog.color)) glUniform3fv(p.fog_color.location, 1, fog.color.data());
              if (p.active_misc & (active_fog_center | active_fog_table)) {
