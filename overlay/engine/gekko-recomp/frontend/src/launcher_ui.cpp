@@ -605,6 +605,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     wait_initial_release = true;
                     status.clear();
                 } else if (home_sel == kHomePrebuild) {
+                    write_outputs();
                     result = LauncherResult::prebuild;
                     running = false;
                 } else if (home_sel == kHomeSettings) {
@@ -715,13 +716,11 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     }
                 } else if (reg_sel == kRegDumpSelected) {
                     if (active_disc.empty()) {
-                        set_status("NO ACTIVE DISC TO DUMP", now, 2200000000ull);
-                    } else if (active_cached) {
-                        set_status(active_label + " ALREADY CACHED", now, 2200000000ull);
+                        set_status("NO ACTIVE DISC TO PRE-CACHE", now, 2200000000ull);
                     } else {
                         write_outputs();
                         if (opts.out_dump_path) *opts.out_dump_path = active_disc;
-                        result = LauncherResult::dump_region;
+                        result = LauncherResult::prebuild;
                         running = false;
                     }
                 } else if (reg_sel == kRegRescan) {
@@ -1047,7 +1046,9 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 else if (row == kSetShaderSync) {
                     set_draft.shader_sync = !set_draft.shader_sync;
                     if (set_draft.shader_sync)
-                        set_status("NO-SKIP: FIRST-TIME HITCH, NO BLANK MODELS", now, 2600000000ull);
+                        set_status("WAIT ON NEW SHADERS (NO POP-IN; SAME IF CACHED)", now, 2800000000ull);
+                    else
+                        set_status("BG COMPILE: SKIPS NEW SHADERS (SAME IF CACHED)", now, 2800000000ull);
                 } else if (row == kSetCopySync) {
                     set_draft.copy_sync = !set_draft.copy_sync;
                     if (set_draft.copy_sync)
@@ -1244,9 +1245,9 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 std::string reg_badge = std::to_string(found_regions) + "/4 FOUND";
                 const int uncached_n = count_uncached_discs();
                 if (uncached_n > 0) reg_badge += " (" + std::to_string(uncached_n) + " NEW)";
-                std::string shader_badge = opts.listed_shaders
-                    ? (std::to_string(opts.listed_shaders) + " LISTED")
-                    : "NO LIST YET";
+                std::string shader_badge = active_cached
+                    ? (opts.listed_shaders ? (std::to_string(opts.listed_shaders) + " + CODE") : "CODE ONLY")
+                    : (opts.listed_shaders ? ("DUMP + " + std::to_string(opts.listed_shaders)) : "NOT CACHED");
                 std::string update_badge = opts.version.empty() ? "GITHUB" : opts.version;
                 const char* labels[kHomeCount] = {
                     "PLAY MARIO KART WII",
@@ -1254,7 +1255,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                     "RETRO REWIND",
                     "CONTROLS & REMAP",
                     "LICENSES",
-                    "PREBUILD SHADERS",
+                    "PRE-CACHE REGION",
                     "SETTINGS",
                     "CHECK UPDATES",
                     "INPUT TEST",
@@ -1344,8 +1345,8 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                         right = uncached_n > 0 ? (std::to_string(uncached_n) + " TO DUMP") : "UP TO DATE";
                         bc = uncached_n > 0 ? Color{0.96f, 0.82f, 0.40f, 1.0f} : Color{0.48f, 0.94f, 0.60f, 1.0f};
                     } else if (i == kRegDumpSelected) {
-                        left = "DUMP ACTIVE TO CACHE";
-                        right = active_cached ? "CACHED" : (active_id.empty() ? "NONE" : active_id);
+                        left = "PRE-CACHE ACTIVE";
+                        right = active_cached ? "CHECK + SHD" : (active_id.empty() ? "NONE" : active_id + " + SHD");
                         bc = active_cached ? Color{0.48f, 0.94f, 0.60f, 1.0f} : Color{0.58f, 0.90f, 0.98f, 1.0f};
                     } else if (i == kRegRescan) {
                         left = "RESCAN BASEROM";
@@ -1728,7 +1729,7 @@ LauncherResult run_launcher(SDL_Window* window, starlet::host::Controllers& cont
                 vals[kSetEfbHeight] = set_draft.copy_sync ? "528 (SYNC)" : std::to_string(set_draft.efb_height);
                 vals[kSetQueue] = set_draft.queued_tasks ? std::to_string(set_draft.queued_tasks) : "AUTO";
                 vals[kSetShowFps] = set_draft.show_fps ? "ON" : "OFF";
-                vals[kSetShaderSync] = set_draft.shader_sync ? "SYNC (NO SKIP)" : "BACKGROUND";
+                vals[kSetShaderSync] = set_draft.shader_sync ? "SYNC (WAIT NEW)" : "BG (SKIP NEW)";
                 vals[kSetCopySync] = set_draft.copy_sync ? "CPU SYNC (DIAG)" : "GPU FAST";
                 vals[kSetCopyDiag] = set_draft.copy_diag ? "ON (SAVES/DIAG)" : "OFF";
                 vals[kSetIosTrace] = set_draft.ios_trace ? "ON (DEBUG)" : "OFF";
